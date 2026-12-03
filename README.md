@@ -1,10 +1,6 @@
 <div align="center">
 
-# getmyenv
-
-**Keep using environment variables. Stop managing them as files.**
-
-<a href="https://getmyenv.com"><img src=".github/assets/readme-demo.gif" alt="An animated terminal. getmyenv starts a guest project, import encrypts .env and .env.staging, run starts the app with three variables, and context create adds a Customer Acme context." width="880"></a>
+<a href="https://getmyenv.com"><img src=".github/assets/readme-banner.png" alt="getmyenv. Keep using environment variables. Stop managing them as files. npx getmyenv run -- npm run dev" width="900"></a>
 
 Encrypted environment variables for any app. No SDK, no code changes.<br>
 Values are encrypted on your machine. The server stores ciphertext only.
@@ -24,6 +20,10 @@ npx getmyenv                       # set up this folder, no account needed
 npx getmyenv import                # encrypt your .env and upload it
 npx getmyenv run -- npm run dev    # start your app with the values
 ```
+
+<p align="center">
+  <img src=".github/assets/readme-demo.gif" alt="An animated terminal. getmyenv starts a guest project, import encrypts .env and .env.staging, run starts the app with three variables, and context create adds a Customer Acme context." width="880">
+</p>
 
 That is the whole setup. Your app still reads `process.env`, `os.environ` or `ENV`. It just stops depending on a `.env` file sitting on disk.
 

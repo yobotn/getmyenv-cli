@@ -1,6 +1,6 @@
 # getmyenv
 
-<a href="https://getmyenv.com"><img src="https://raw.githubusercontent.com/yobotn/getmyenv-cli/main/.github/assets/readme-demo.gif" alt="An animated terminal. getmyenv starts a guest project, import encrypts .env and .env.staging, run starts the app with three variables, and context create adds a Customer Acme context." width="880"></a>
+<a href="https://getmyenv.com"><img src="https://raw.githubusercontent.com/yobotn/getmyenv-cli/main/.github/assets/readme-banner.png" alt="getmyenv. Keep using environment variables. Stop managing them as files. npx getmyenv run -- npm run dev" width="900"></a>
 
 Keep using environment variables. Stop managing them as files.
 
@@ -13,6 +13,10 @@ npx getmyenv import                   # encrypt and upload your .env
 npx getmyenv run -- npm run dev       # start with the default context
 npx getmyenv run staging -- npm start # or pick one
 ```
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/yobotn/getmyenv-cli/main/.github/assets/readme-demo.gif" alt="An animated terminal. getmyenv starts a guest project, import encrypts .env and .env.staging, run starts the app with three variables, and context create adds a Customer Acme context." width="880">
+</p>
 
 - Run getmyenv where your app starts: your machine, the server, the CI job, or the container's start command. It needs Node 24 or newer there. run is the default. If getmyenv can't run where the app starts, export writes a plaintext .env instead.
 - run fetches the values from getmyenv each time it starts. If it can't reach the server, the command does not start. A running process keeps its values.
