@@ -7,6 +7,13 @@ import { afterEach, describe, expect, it } from "vitest";
 
 const BIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../dist/bin.js");
 const tempDirs: string[] = [];
+/**
+ * A CLI that waits on stdin never exits, so any finite cap catches the hang.
+ * Cold start is about 2.5s on Windows and several times that while the whole
+ * suite runs in parallel, so the cap leaves room for a loaded machine.
+ */
+const HANG_MS = 30_000;
+const TEST_MS = HANG_MS + 10_000;
 
 afterEach(() => {
   for (const dir of tempDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
@@ -39,7 +46,7 @@ function runCli(
     const timer = setTimeout(() => {
       child.kill();
       resolve({ code: null, out, timedOut: true });
-    }, 10_000);
+    }, HANG_MS);
     child.on("exit", (code) => {
       clearTimeout(timer);
       resolve({ code, out, timedOut: false });
@@ -53,7 +60,7 @@ describe.skipIf(!fs.existsSync(BIN))("non-TTY", () => {
     expect(r.timedOut).toBe(false);
     expect(r.code).toBe(1);
     expect(r.out).toContain("This folder is not linked");
-  }, 15_000);
+  }, TEST_MS);
 
   it("a clone with project.json names its project instead of saying not linked", async () => {
     const r = await runCli(["status"], (cwd) => {
@@ -65,7 +72,7 @@ describe.skipIf(!fs.existsSync(BIN))("non-TTY", () => {
     expect(r.out).toContain("This folder belongs to Acme, but this machine has no token for it.");
     expect(r.out).toContain("npx getmyenv guest");
     expect(r.out).not.toContain("not linked");
-  }, 15_000);
+  }, TEST_MS);
 
   it("a broken token.json says so instead of reading as not linked", async () => {
     const r = await runCli(["status"], (cwd) => {
@@ -74,7 +81,7 @@ describe.skipIf(!fs.existsSync(BIN))("non-TTY", () => {
     });
     expect(r.code).toBe(1);
     expect(r.out).toContain(".getmyenv/token.json is not valid JSON.");
-  }, 15_000);
+  }, TEST_MS);
 
   it("commander errors carry the getmyenv prefix and point to the command's help", async () => {
     const r = await runCli(["ls", "--nope"]);
@@ -82,23 +89,23 @@ describe.skipIf(!fs.existsSync(BIN))("non-TTY", () => {
     expect(r.out).toContain("getmyenv: unknown option '--nope'");
     expect(r.out).toContain("See: npx getmyenv ls --help");
     expect(r.out).not.toContain("error: unknown option");
-  }, 15_000);
+  }, TEST_MS);
 
   it("piped output has no color codes", async () => {
     const r = await runCli(["unlink", "--yes"]);
     expect(r.out).not.toContain("\u001b[");
-  }, 15_000);
+  }, TEST_MS);
 
   it("run without a token fails fast with next steps", async () => {
     const r = await runCli(["run", "--", "node", "-v"]);
     expect(r.timedOut).toBe(false);
     expect(r.code).toBe(1);
     expect(r.out).toContain("npx getmyenv");
-  }, 15_000);
+  }, TEST_MS);
 
   it("unknown commands fail", async () => {
     const r = await runCli(["nope"]);
     expect(r.code).toBe(1);
     expect(r.out).toContain('Unknown command "nope"');
-  }, 15_000);
+  }, TEST_MS);
 });

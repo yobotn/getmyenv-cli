@@ -197,8 +197,9 @@ export const CLI_COMMANDS: CliCommand[] = [
   },
   {
     name: "push",
-    description: "Copy a context to Vercel or Netlify with your platform token (VERCEL_TOKEN, NETLIFY_AUTH_TOKEN)",
-    args: [{ name: "<provider>", description: "vercel or netlify" }],
+    description:
+      "Copy a context to Vercel, Netlify or Cloudflare Workers with your platform token (VERCEL_TOKEN, NETLIFY_AUTH_TOKEN, CLOUDFLARE_API_TOKEN or your wrangler login)",
+    args: [{ name: "<provider>", description: "vercel, netlify or cloudflare" }],
     options: [
       CLI_CONTEXT_OPTION,
       { flags: "--project <id>", description: "Vercel project id or name (default: .vercel/project.json)" },
@@ -206,8 +207,17 @@ export const CLI_COMMANDS: CliCommand[] = [
       { flags: "--site <id>", description: "Netlify site id (default: .netlify/state.json)" },
       {
         flags: "--target <env>",
-        description: "Vercel: production, preview or development. Netlify: production, deploy-preview, branch-deploy or dev",
-        defaultValue: "production",
+        description:
+          "Vercel: production (default), preview or development. Netlify: production (default), deploy-preview, branch-deploy or dev",
+      },
+      {
+        flags: "--env <name>",
+        description:
+          'Cloudflare: Wrangler environment, as in wrangler deploy --env (default: the one named like the context). --env= is the top-level Worker',
+      },
+      {
+        flags: "--config <file>",
+        description: "Cloudflare: Wrangler config (default: wrangler.json, wrangler.jsonc or wrangler.toml here or above)",
       },
       { flags: "--prune", description: "Also remove variables from this target that are not in the context" },
       { flags: "--dry-run", description: "Show what would change (names and types only) without writing" },
@@ -217,6 +227,8 @@ export const CLI_COMMANDS: CliCommand[] = [
       "npx getmyenv push vercel -c production --dry-run",
       "VERCEL_TOKEN=<token> npx getmyenv push vercel -c production",
       "NETLIFY_AUTH_TOKEN=<token> npx getmyenv push netlify -c production",
+      "npx getmyenv push cloudflare -c staging --env staging",
+      "CLOUDFLARE_API_TOKEN=<token> npx getmyenv push cloudflare -c production --env=",
     ],
   },
   {
@@ -292,7 +304,10 @@ export const CLI_ENV_VARS: CliEnvVar[] = [
   { name: "GETMYENV_SKIP_UPDATE", description: "Set to 1 to skip the update notice" },
   { name: "GETMYENV_KEYCHAIN", description: "Set to 0 to always ask for the Vault password" },
   { name: "GETMYENV_MACHINE_LABEL", description: "Name shown for this machine in access requests" },
-  { name: "GETMYENV_PUSH_API_URL", description: "Vercel or Netlify API base URL, for tests (https, or http://localhost)" },
+  {
+    name: "GETMYENV_PUSH_API_URL",
+    description: "Vercel, Netlify or Cloudflare API base URL, for tests (https, or http://localhost)",
+  },
 ];
 
 export function cliCommand(name: string): CliCommand {

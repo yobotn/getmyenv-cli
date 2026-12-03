@@ -19,6 +19,7 @@ vi.mock("../lib/read-context.js", () => ({
   readContextValues: vi.fn(async () => ({ values, missing: [], key })),
 }));
 const apply = vi.fn();
+let remote = ["API_KEY"];
 vi.mock("../providers/vercel.js", () => ({
   createVercelAdapter: () => ({
     id: "vercel",
@@ -37,7 +38,7 @@ vi.mock("../providers/vercel.js", () => ({
       label: "acme/web",
       target: "production",
     }),
-    remoteNames: async () => ["API_KEY"],
+    remoteNames: async () => remote,
     apply,
   }),
 }));
@@ -52,6 +53,7 @@ beforeEach(() => {
   });
   request.mockReset();
   apply.mockReset();
+  remote = ["API_KEY"];
   vi.stubEnv("VERCEL_TOKEN", "tok");
 });
 afterEach(() => {
@@ -75,8 +77,51 @@ describe("push", () => {
   });
 
   it("refuses unknown providers and targets", async () => {
-    await expect(pushCommand("heroku", {})).rejects.toThrow(/vercel or netlify/);
+    await expect(pushCommand("heroku", {})).rejects.toThrow(/vercel, netlify or cloudflare/);
     await expect(pushCommand("vercel", { target: "staging" })).rejects.toThrow(/--target/);
+  });
+
+  it("refuses flags meant for another provider before reading anything", async () => {
+    await expect(pushCommand("vercel", { env: "staging" })).rejects.toThrow(
+      /--env is for cloudflare. For vercel use --project or --team/
+    );
+    await expect(pushCommand("cloudflare", { target: "production" })).rejects.toThrow(/use --env <name>/);
+    await expect(pushCommand("cloudflare", { site: "s1" })).rejects.toThrow(/--site is for netlify/);
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it("never implies the context for cloudflare", async () => {
+    vi.stubEnv("CLOUDFLARE_API_TOKEN", "cf");
+    await expect(pushCommand("cloudflare", {})).rejects.toThrow(/push cloudflare -c <context>/);
+  });
+
+  it("names what is already on the platform but was not written by the last push", async () => {
+    request.mockResolvedValue({
+      pushes: [{ provider: "vercel", externalId: "prj_1", target: "production", fingerprint: "x", names: ["OTHER"] }],
+    });
+    await pushCommand("vercel", { dryRun: true });
+    expect(out.join("\n")).toContain(
+      "Already in Vercel and not written by a getmyenv push from production: API_KEY. Push replaces their values."
+    );
+  });
+
+  it("writes nothing with --yes when nothing changed and every name is still there", async () => {
+    remote = ["API_KEY", "NEXT_PUBLIC_URL"];
+    request.mockResolvedValue({
+      pushes: [
+        {
+          provider: "vercel",
+          externalId: "prj_1",
+          target: "production",
+          fingerprint: pushFingerprint(key, values),
+          names: ["API_KEY", "NEXT_PUBLIC_URL"],
+        },
+      ],
+    });
+    await pushCommand("vercel", { yes: true });
+    expect(apply).not.toHaveBeenCalled();
+    expect(out.join("\n")).toContain("Nothing was written. To write the same values again");
+    expect(request.mock.calls.some((c) => c[0] === "POST")).toBe(false);
   });
 
   it("dry-run prints names and types, never values, and writes nothing", async () => {

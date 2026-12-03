@@ -1,4 +1,7 @@
+import fs from "node:fs";
 import http from "node:http";
+import os from "node:os";
+import path from "node:path";
 import type { AddressInfo } from "node:net";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -33,7 +36,22 @@ const { pushCommand } = await import("./push.js");
 type Seen = { method: string; url: string; body: string; auth: string };
 const seen: Seen[] = [];
 
+const CF_ACCOUNT = "0123456789abcdef0123456789abcdef";
+const cfDir = fs.mkdtempSync(path.join(os.tmpdir(), "gme-cf-dry-"));
+fs.writeFileSync(
+  path.join(cfDir, "wrangler.jsonc"),
+  JSON.stringify({ name: "api", account_id: CF_ACCOUNT, env: { production: { name: "api-prod" } } })
+);
+
 const ROUTES: Record<string, unknown> = {
+  [`/accounts/${CF_ACCOUNT}/workers/scripts/api-prod/secrets`]: {
+    success: true,
+    errors: [],
+    result: [
+      { name: "API_KEY", type: "secret_text" },
+      { name: "OLD_KEY", type: "secret_text" },
+    ],
+  },
   "/v9/projects/prj_1": { id: "prj_1", name: "web", accountId: "team_1" },
   "/v2/teams/team_1?teamId=team_1": { slug: "acme" },
   "/v9/projects/prj_1/env?teamId=team_1": {
@@ -80,6 +98,8 @@ beforeEach(() => {
   vi.stubEnv("GETMYENV_PUSH_API_URL", `http://127.0.0.1:${(server.address() as AddressInfo).port}`);
   vi.stubEnv("VERCEL_TOKEN", "vercel_tok");
   vi.stubEnv("NETLIFY_AUTH_TOKEN", "netlify_tok");
+  vi.stubEnv("CLOUDFLARE_API_TOKEN", "cf_tok");
+  vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", "");
 });
 afterEach(() => {
   vi.restoreAllMocks();
@@ -133,5 +153,21 @@ describe("push --dry-run against a stub platform API", () => {
     expect(text).toContain("OLD_KEY");
     expectNothingWritten();
     expect(seen.every((r) => r.auth === "Bearer netlify_tok")).toBe(true);
+  });
+
+  it("cloudflare: picks the env from the context, lists names, reads with GET only and sends no value", async () => {
+    await pushCommand("cloudflare", {
+      dryRun: true,
+      context: "production",
+      config: path.join(cfDir, "wrangler.jsonc"),
+      prune: true,
+    });
+    const text = out.join("\n");
+    expect(text).toContain("Cloudflare Worker api-prod (env production)");
+    expect(text).toContain("API_KEY");
+    expect(text).toContain("OLD_KEY");
+    expect(text).toContain("named like the context");
+    expectNothingWritten();
+    expect(seen.every((r) => r.auth === "Bearer cf_tok")).toBe(true);
   });
 });

@@ -14,6 +14,10 @@ npx getmyenv run -- npm run dev       # start with the default context
 npx getmyenv run staging -- npm start # or pick one
 ```
 
+<p align="center">
+  <img src="https://raw.githubusercontent.com/yobotn/getmyenv-cli/main/.github/assets/readme-demo.gif" alt="An animated terminal. getmyenv starts a guest project, import encrypts .env and .env.staging, run starts the app with three variables, and context create adds a Customer Acme context." width="880">
+</p>
+
 - Run getmyenv where your app starts: your machine, the server, the CI job, or the container's start command. It needs Node 24 or newer there. run is the default. If getmyenv can't run where the app starts, export writes a plaintext .env instead.
 - run fetches the values from getmyenv each time it starts. If it can't reach the server, the command does not start. A running process keeps its values.
 
@@ -80,8 +84,10 @@ Commands:
                               goes to that context)
   export [options]            Write a context to a plaintext .env file, for
                               tools that need one
-  push [options] <provider>   Copy a context to Vercel or Netlify with your
-                              platform token (VERCEL_TOKEN, NETLIFY_AUTH_TOKEN)
+  push [options] <provider>   Copy a context to Vercel, Netlify or Cloudflare
+                              Workers with your platform token (VERCEL_TOKEN,
+                              NETLIFY_AUTH_TOKEN, CLOUDFLARE_API_TOKEN or your
+                              wrangler login)
   guest [options]             Create a guest project without an account. It
                               stays active while you use it, up to 180 days.
                               Claim it to keep it.
@@ -105,7 +111,7 @@ Environment:
   GETMYENV_SKIP_UPDATE    Set to 1 to skip the update notice
   GETMYENV_KEYCHAIN       Set to 0 to always ask for the Vault password
   GETMYENV_MACHINE_LABEL  Name shown for this machine in access requests
-  GETMYENV_PUSH_API_URL   Vercel or Netlify API base URL, for tests (https, or http://localhost)
+  GETMYENV_PUSH_API_URL   Vercel, Netlify or Cloudflare API base URL, for tests (https, or http://localhost)
 ```
 <!-- /cli:help -->
 

@@ -21,6 +21,10 @@ npx getmyenv import                # encrypt your .env and upload it
 npx getmyenv run -- npm run dev    # start your app with the values
 ```
 
+<p align="center">
+  <img src=".github/assets/readme-demo.gif" alt="An animated terminal. getmyenv starts a guest project, import encrypts .env and .env.staging, run starts the app with three variables, and context create adds a Customer Acme context." width="880">
+</p>
+
 That is the whole setup. Your app still reads `process.env`, `os.environ` or `ENV`. It just stops depending on a `.env` file sitting on disk.
 
 <p align="center">
@@ -52,7 +56,8 @@ getmyenv keeps the part that works, environment variables, and removes the file:
 | **Teams** | Invite people per context. Each member gets their own sealed copy of each context key they can read. |
 | **Explain before run** | `npx getmyenv run --explain` lists every name and where it comes from. Never values. |
 | **Missing values** | `npx getmyenv set --missing` asks for every value not set yet, with hidden input. |
-| **Hosting platforms** | `npx getmyenv push vercel` or `push netlify` copies a context with your own platform token. Values are decrypted on your machine. |
+| **Hosting platforms** | `npx getmyenv push vercel`, `push netlify` or `push cloudflare` copies a context with your own platform token. Values are decrypted on your machine. |
+| **Cloudflare Workers** | `npx getmyenv run -- npx wrangler dev` runs a Worker locally with no `.dev.vars` file. `push cloudflare` sets Worker secrets from the Wrangler config's environments. |
 | **Backups** | `npx getmyenv backup` writes an encrypted file you keep. `restore` brings it back. |
 | **Guest projects** | Start without an account. Claim the project later to keep it. |
 
@@ -98,7 +103,7 @@ Tools: `status`, `list_contexts`, `declare_variables`, `create_guest_project`, `
 | `ls` / `status` | Variable names by context with status, never values |
 | `context` | List, create or pick contexts |
 | `export` | Write a context to a plaintext `.env`, for tools that need one |
-| `push vercel` / `push netlify` | Copy a context to your hosting platform |
+| `push vercel` / `push netlify` / `push cloudflare` | Copy a context to your hosting platform or a Worker's secrets |
 | `backup` / `restore` | Encrypted backups of your open contexts |
 | `guest` / `claim` | Start without an account, claim it later |
 | `lock` | Forget every unlocked context key on this machine |

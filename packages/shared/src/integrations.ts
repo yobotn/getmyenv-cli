@@ -15,7 +15,7 @@ export type Integration = {
 export const PUSH_TARGETS: readonly Integration[] = PUSH_PROVIDERS.map((p) => ({
   name: PUSH_PROVIDER_TITLES[p],
   icon: PUSH_PROVIDER_TITLES[p],
-  href: "/docs/deploy-platforms",
+  href: p === "cloudflare" ? "/docs/cloudflare-workers" : "/docs/deploy-platforms",
 }));
 
 export const WORKS_WITH: readonly Integration[] = [

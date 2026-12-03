@@ -5,6 +5,7 @@ import { ensureTokenAndLink } from "../lib/bootstrap.js";
 import { resolveContext } from "../lib/context.js";
 import { pendingFirstRunHints } from "../lib/first-run.js";
 import { readContextValues } from "../lib/read-context.js";
+import { workerDevHints } from "../lib/wrangler-dev.js";
 import { FACTS, unsafeEnvError } from "@getmyenv/shared";
 import { ApiError } from "../lib/api.js";
 import {
@@ -120,6 +121,9 @@ export async function runCommand(opts: RunOpts, childArgs: string[]): Promise<vo
         cwd: process.cwd(),
       });
   for (const line of hints.lines) log(pc.dim(line));
+  for (const line of workerDevHints({ args: childArgs, cwd: process.cwd(), env: merged.env, names: merged.applied })) {
+    log(pc.yellow(line));
+  }
 
   const [cmd, ...args] = childArgs;
   const child =
