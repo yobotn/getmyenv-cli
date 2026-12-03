@@ -67,6 +67,10 @@ getmyenv keeps the part that works, environment variables, and removes the file:
 
 ## How the encryption works
 
+<p align="center">
+  <img src=".github/assets/readme-encryption.gif" alt="A value moves from your browser or CLI to getmyenv as ciphertext, then to run on your machine, which decrypts it in memory and passes it to your app as environment variables." width="880">
+</p>
+
 ```mermaid
 flowchart LR
   A["Your value<br/>STRIPE_KEY=..."] -->|"AES-256-GCM,<br/>context key"| B["Ciphertext"]
