@@ -1,6 +1,6 @@
 <div align="center">
 
-<a href="https://getmyenv.com"><img src=".github/assets/readme-banner.png" alt="getmyenv. Keep using environment variables. Stop managing them as files. npx getmyenv run -- npm run dev" width="900"></a>
+<a href="https://getmyenv.com"><img src=".github/assets/readme-banner.gif" alt="getmyenv. Keep using environment variables. Stop managing them as files. npx getmyenv run -- npm run dev" width="900"></a>
 
 Encrypted environment variables for any app. No SDK, no code changes.<br>
 Values are encrypted on your machine. The server stores ciphertext only.
