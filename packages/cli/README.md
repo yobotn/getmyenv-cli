@@ -180,7 +180,7 @@ Server tokens are read-only. `set` needs the folder token from browser sign-in, 
 {"mcpServers":{"getmyenv":{"command":"npx","args":["-y","getmyenv","mcp"]}}}
 ```
 
-Secret values never enter the agent's context. No tool reads, returns or accepts a value, a token, a claim code or ciphertext. Every tool takes an optional `cwd`, the project folder (default: the folder the server started in).
+No MCP tool puts a secret value in the agent's context. No tool reads, returns or accepts a value, a token, a claim code or ciphertext. Every tool takes an optional `cwd`, the project folder (default: the folder the server started in).
 
 - `status`: project, token kind, contexts, and the status of each variable name in each context.
 - `list_contexts`: contexts with slug, name and protection.

@@ -60,6 +60,7 @@ getmyenv keeps the part that works, environment variables, and removes the file:
 | **Cloudflare Workers** | `npx getmyenv run -- npx wrangler dev` runs a Worker locally with no `.dev.vars` file. `push cloudflare` sets Worker secrets from the Wrangler config's environments. |
 | **One-time links** | `npx getmyenv handoff STRIPE_SECRET_KEY` makes a link that opens the value once, instead of pasting it in chat. The receiver stores it with `npx getmyenv receive '<link>'`. |
 | **Asking for values** | `npx getmyenv collect STRIPE_SECRET_KEY` makes a link that asks someone without an account for a value. Their browser encrypts it to a key only your folder holds. `collect pull` stores it. |
+| **Hidden output** | When the app's output goes to a pipe or a file, as it does for an AI agent or in CI, `run` shows `[getmyenv: NAME]` in place of each value. Your own terminal is untouched. Best effort. |
 | **Agents on a timer** | `npx getmyenv grant STRIPE_SECRET_KEY --for 30m` lets an AI agent on your machine run the app with that name only, for 30 minutes. The server logs each use. The agent's app still sees the value. |
 | **Backups** | `npx getmyenv backup` writes an encrypted file you keep. `restore` brings it back. |
 | **Guest projects** | Start without an account. Claim the project later to keep it. |
@@ -97,7 +98,7 @@ Coding agents need to know which variables a project uses. They do not need the 
 { "mcpServers": { "getmyenv": { "command": "npx", "args": ["-y", "getmyenv", "mcp"] } } }
 ```
 
-Tools: `status`, `list_contexts`, `declare_variables`, `create_guest_project`, `create_context`, `explain_run`, `request_values`, `ask_human_for_values`. When a value is needed, the agent opens a one-time page in your browser on the same machine, and you type each value there. Or it gives you a command, and you type each value in a hidden prompt in your own terminal. Either way the values are encrypted on your machine and never reach the agent.
+Tools: `status`, `list_contexts`, `declare_variables`, `create_guest_project`, `create_context`, `explain_run`, `request_values`, `ask_human_for_values`. When a value is needed, the agent opens a one-time page in your browser on the same machine, and you type each value there. Or it gives you a command, and you type each value in a hidden prompt in your own terminal. Either way the values are encrypted on your machine and never reach the agent through the chat. An app the agent starts with `run` still gets the values. `run` hides them in the output the agent reads, and `grant` limits which names and for how long.
 
 ## Commands
 
