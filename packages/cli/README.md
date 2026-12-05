@@ -24,12 +24,16 @@ npx getmyenv run staging -- npm start # or pick one
 ## Commands
 
 - `getmyenv`: setup in a new folder, status in a linked one. Without a TTY in an unlinked folder it prints next steps and exits with code 1.
-- `run [context] -- <cmd>`: resolve, validate, merge, spawn. A missing value stops the run and prints its name (`--allow-missing` to run anyway). Context values for names that change how programs start, like `NODE_OPTIONS`, `PATH`, `LD_PRELOAD`, `DYLD_*`, `GIT_*`, `NPM_CONFIG_*`, `HTTPS_PROXY` or `BASH_ENV`, stop the run (`--allow-unsafe-env` to run anyway). The list is best effort. `GETMYENV_*` names from a context are never passed, and `set` and `import` refuse them. getmyenv values replace the parent env and replaced names are printed (`--keep-existing` to keep parent values). `--explain` lists names and origins, never values.
+- `run [context] -- <cmd>`: resolve, validate, merge, spawn. A missing value stops the run and prints its name (`--allow-missing` to run anyway). Context values for names that change how programs start, like `NODE_OPTIONS`, `PATH`, `LD_PRELOAD`, `DYLD_*`, `GIT_*`, `NPM_CONFIG_*`, `HTTPS_PROXY` or `BASH_ENV`, stop the run (`--allow-unsafe-env` to run anyway). The list is best effort. `GETMYENV_*` names from a context are never passed, and `set` and `import` refuse them. getmyenv values replace the parent env and replaced names are printed (`--keep-existing` to keep parent values). `--explain` lists names and origins, never values. When output goes to a pipe or a file (an AI agent, CI), values from getmyenv are replaced with `[getmyenv: NAME]` (`--no-mask` to show them; values under 8 characters and browser names like `NEXT_PUBLIC_*` are skipped).
 - `status`: project, token, contexts and the run command.
 - `context list | create "<name>" [--from <slug>] [--use] | use <slug>`
 - `set KEY[=VALUE]... [--expires <date|never>]`, `set KEY --stdin`, `set --missing` (asks, hidden, for every name with no value), `unset KEY... [--all]`, `ls`. Names are uppercase letters, numbers and underscores, like `API_KEY`. `set KEY=` does not clear a value. Use `unset`.
 - `import [file] [--prune] [--dry-run] [--yes]`: `.env.<slug>` goes to that context.
 - `export [-o file | --stdout] [--yes]`: for tools that need a file. The file is added to `.gitignore` and gets owner-only permissions on macOS and Linux.
+- `handoff NAME [-c <slug>] [--expires 1h|24h|7d] [--prompt]`: a one-time link that sends one value to another person, instead of chat. The value comes from the context, or from a hidden prompt with `--prompt`, never from argv. It is encrypted on this machine with a new random key that is only in the part of the link after `#`, so the server stores ciphertext it cannot open. The link works once, until it expires (default `24h`). Anyone with the link can open it once, so until it is opened the link is the secret. `handoff` needs a terminal: run by a script or an AI agent it refuses. `handoff status` lists this project's links and whether each was opened. Names only.
+- `receive '<link>' [--as NAME] [-c <slug>]`: open a handoff link once and store the value in this folder's project, like `set`. It never prints the value. Quote the link so the shell keeps the part after `#`. The page at the link runs JavaScript from getmyenv's server, the same trust as the dashboard. `receive` skips the browser.
+- `collect NAME... [-c <slug>] [--expires 1h|24h|7d] [--note <text>]`: a one-time link that asks someone without an account for values. They type them in a browser page, which encrypts them to a key that only this folder holds, in `.getmyenv/collect.json` (gitignored). `collect pull` stores the values in the context, without printing them, and deletes the key. `collect status` lists this project's links. Names only.
+- `grant NAME... [-c <slug>] [--for 15m|30m|1h|8h]`: let an AI agent on this machine run the app with these names from one context, for a fixed time (default `30m`). Run it in your terminal. It decrypts only those values, locks the vault on this machine like `lock`, and encrypts them with a new random key that stays in `.getmyenv/grant.json` (gitignored). The server stores only that ciphertext. Then `run` without a terminal, like an agent's, fetches the grant from the server each time and gets only those names. The server refuses after the time is up or after `grant end`, and logs each use in Activity. The agent's app still sees the granted values, so the agent can read them too. A grant limits an agent only while the vault stays locked on that machine. While a grant is active, `run` without a terminal refuses `--no-mask`, and `export`, `push` and `handoff` refuse. That guards against mistakes. It is not a security boundary. `grant` needs a terminal and a signed-in account: guest projects, Read-only contexts and server tokens cannot use it. `grant status` lists the project's grants with names, expiry and uses. `grant end [id]` ends them now.
 - `guest [--name <name>]`: a project without an account. It stays active while the CLI uses it. After 30 days without use, or 180 days after creation, values can't change. For 30 more days, `run` still works and it can still be claimed.
 - `claim`: claim a guest project. Reads `.getmyenv/claim.json`, or asks for the claim code and guest passphrase that `guest` printed once at a terminal.
 - `backup [-o file]`: encrypted backup of open contexts (default `<project>.getmyenv-backup`). It opens with the Vault password or the recovery code in effect when it was made.
@@ -38,13 +42,13 @@ npx getmyenv run staging -- npm start # or pick one
 - `mcp`: a local MCP server on stdio for AI agents. See [AI agents (MCP)](#ai-agents-mcp).
 - `lock`: forget every unlocked context key on this machine. `unlink [--yes] [--local]` (`--local` removes the local files without revoking the token), `help [command]`
 
-`run`, `set`, `unset`, `ls`, `import` and `export` take `-c, --context <slug>`. The default is the server token's context, then `context` in `.getmyenv/project.json`, then `development`. Every command takes `--api-url <url>`.
+`run`, `set`, `unset`, `ls`, `import`, `export`, `handoff`, `receive`, `collect` and `grant` take `-c, --context <slug>`. The default is the server token's context, then `context` in `.getmyenv/project.json`, then `development`. Every command takes `--api-url <url>`.
 
 Prompts and status lines go to stderr, so `export --stdout > .env` stays clean.
 
-Commit `.getmyenv/project.json` and `.getmyenv/template.json`. `token.json` and `claim.json` stay local and are gitignored. `template.json` lists the variable names, never values. In a fresh clone, `npx getmyenv` can start a new project from it and asks for each value.
+Commit `.getmyenv/project.json` and `.getmyenv/template.json`. `token.json`, `claim.json`, `collect.json` and `grant.json` stay local and are gitignored. `template.json` lists the variable names, never values. In a fresh clone, `npx getmyenv` can start a new project from it and asks for each value.
 
-What the CLI writes. Not every folder has all four:
+What the CLI writes. Not every folder has all six:
 
 ```text
 my-app/
@@ -53,10 +57,12 @@ my-app/
     template.json  committed. Variable names, never values. Written once the project has a variable name.
     token.json     gitignored. The folder token. Written by sign-in or guest. Not used with GETMYENV_TOKEN.
     claim.json     gitignored, guest only. Claim code and guest passphrase. Keep it private. Written by guest. Deleted by claim.
+    collect.json   gitignored. Private keys of open collect links. Keep it private. Written by collect. Each key is deleted by collect pull.
+    grant.json     gitignored. Keys of agent grants made in this folder. Keep it private. Written by grant. Each key is deleted by grant end, or by run once the grant ends.
 ```
 
 <!-- cli:help -->
-Output of `npx getmyenv --help` (1.1.1):
+Output of `npx getmyenv --help` (1.2.0):
 
 ```text
 Usage: getmyenv [options] [command]
@@ -88,6 +94,15 @@ Commands:
                               Workers with your platform token (VERCEL_TOKEN,
                               NETLIFY_AUTH_TOKEN, CLOUDFLARE_API_TOKEN or your
                               wrangler login)
+  handoff                     Send one value to another person through a
+                              one-time link, instead of chat
+  receive [options] <link>    Store a value from a handoff link in this project,
+                              without printing it. Opens the link, so it stops
+                              working
+  collect                     Ask someone without an account for values through
+                              a one-time link. They type them in a browser
+  grant                       Let an AI agent on this machine run the app with
+                              chosen names from one context, for a fixed time
   guest [options]             Create a guest project without an account. It
                               stays active while you use it, up to 180 days.
                               Claim it to keep it.
@@ -173,9 +188,14 @@ Secret values never enter the agent's context. No tool reads, returns or accepts
 - `create_guest_project`: `{ name? }`. A guest project without an account, like `guest --name`. Returns the project name, when it expires and how the human claims it.
 - `create_context`: `{ name, from? }`. Like `context create`.
 - `explain_run`: `{ context? }`. Like `run --explain`: names and where each value comes from.
+- `request_values`: `{ names?, context? }`. Opens a one-time page on `127.0.0.1` in the human's browser, where they type each value (default: the names with no value or expired). The CLI encrypts the values on this machine and uploads ciphertext, like `set`. The agent gets names and the closing time, never the values. The page works once, for 15 minutes, and asks for the Vault password when the machine is not unlocked. It needs a browser on the machine that runs the MCP server.
 - `ask_human_for_values`: `{ context? }`. The names with no value and the command the human runs in their own terminal, `npx getmyenv set --missing`. Each value goes into a hidden prompt.
 
 When the folder is not linked or the token ended, a tool returns an error with the same next steps as the CLI. The server never prompts.
+
+There is no tool for `handoff` or `receive`. `handoff` needs a terminal, so an AI agent with a shell cannot make a link and read the value back.
+
+There is no tool for `grant` either. When `run` needs the Vault password and the agent has no terminal, the agent asks the human to run `npx getmyenv grant NAME... -c <context> --for 30m` in their own terminal. Then the agent's `npx getmyenv run -- <command>` gets only those names until the grant ends. `status` shows an active grant made in the folder.
 
 ## Chaining
 

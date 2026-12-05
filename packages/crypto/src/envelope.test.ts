@@ -26,6 +26,9 @@ import {
   signAccessRequest,
   verifyAccessRequest,
   wipe,
+  sealCollectKey,
+  openCollectKey,
+  getRandomBytes,
 } from "./index.js";
 
 describe("user keys", { timeout: 30_000 }, () => {
@@ -209,5 +212,22 @@ describe("machine identity", () => {
     const sig = signAccessRequest(id.privateKey, msg);
     expect(verifyAccessRequest(id.publicKey, msg, sig)).toBe(true);
     expect(verifyAccessRequest(id.publicKey, "tampered", sig)).toBe(false);
+  });
+});
+
+describe("collect seal", () => {
+  it("opens with the request's private key and id only", () => {
+    const { publicKey, privateKey } = generateKeypair();
+    const key = getRandomBytes(32);
+    const sealed = sealCollectKey(key, publicKey, "req-1");
+    expect(openCollectKey(sealed, privateKey, "req-1")).toEqual(key);
+    expect(() => openCollectKey(sealed, privateKey, "req-2")).toThrow();
+    expect(() => openCollectKey(sealed, generateKeypair().privateKey, "req-1")).toThrow();
+    // A context-key seal is not a collect seal.
+    expect(() => openSealedKey(sealed, privateKey, 0)).toThrow();
+  });
+
+  it("refuses a public key that is not 32 bytes", () => {
+    expect(() => sealCollectKey(getRandomBytes(32), "AAAA", "req-1")).toThrow("Invalid key length");
   });
 });

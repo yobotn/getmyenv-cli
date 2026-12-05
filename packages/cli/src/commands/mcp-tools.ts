@@ -1,11 +1,15 @@
 import fs from "node:fs";
 import path from "node:path";
+import { activeGrantEntries } from "../lib/grant-file.js";
 import {
   CONTEXT_NAME_MAX,
   CONTEXT_NAME_HELP,
   FACTS,
   MAX_VALUES_PER_REQUEST,
   NEW_MACHINE_POLICY_LABELS,
+  REQUEST_VALUES_DURATION,
+  REQUEST_VALUES_MAX_ATTEMPTS,
+  REQUEST_VALUES_MS,
   TEMPLATE_FILE,
   explainLines,
   isValidContextName,
@@ -24,6 +28,10 @@ import {
 import { getSessionToken, type ContextInfo, type WhoamiResponse } from "../lib/api.js";
 import { ensureTokenAndLink, notLinkedMessage, type Linked } from "../lib/bootstrap.js";
 import { defaultContextSlug, resolveContext } from "../lib/context.js";
+import { tryOpenBrowser } from "../lib/authorize.js";
+import { VaultPasswordNeeded, withPagePassword } from "../lib/guest-key.js";
+import { startValuesPage, type SubmitOutcome, type ValuesPage } from "../lib/values-page.js";
+import { VaultUnlockFailed, forgetUnlockedKeys, writeKey } from "../lib/vault.js";
 import { toolError, toolText, type JsonSchema, type McpTool, type ToolResult } from "../lib/mcp-protocol.js";
 import { readTemplateFile, syncFromLinked } from "../lib/template-file.js";
 import { assertWritable, uploadValues } from "../lib/upload.js";
@@ -37,7 +45,11 @@ import { runLine } from "./start.js";
  * reads, returns or accepts a secret value, a token, a claim code or ciphertext.
  */
 
-export type McpToolOpts = { apiUrl?: string };
+export type McpToolOpts = {
+  apiUrl?: string;
+  /** Opens the request_values page. Resolves false when no browser could start. Tests pass a stub. */
+  openUrl?: (url: string) => Promise<boolean>;
+};
 
 const CWD_SCHEMA: JsonSchema = {
   type: "string",
@@ -69,8 +81,10 @@ const READ_ONLY = { readOnlyHint: true, destructiveHint: false, idempotentHint: 
 export const MCP_INSTRUCTIONS = [
   "getmyenv stores environment variables end-to-end encrypted. These tools handle names, contexts and status only.",
   "Secret values must never enter your context: no tool reads, returns or accepts a value.",
-  "To fill values, declare the names with declare_variables, then call ask_human_for_values and give the human the command it returns. They type each value in a hidden prompt in their own terminal.",
+  "To fill values, declare the names with declare_variables, then call request_values. It opens a one-time page in the human's browser on this machine, where they type each value. The values are encrypted on this machine and never reach you.",
+  "If the human prefers a terminal, or works on another machine, call ask_human_for_values and give them the command it returns.",
   "To start the app with its values, use: npx getmyenv run -- <command>. explain_run shows what run would pass, names only.",
+  "If run asks for the Vault password and there is no terminal, ask the human to run in their own terminal: npx getmyenv grant NAME... -c <context> --for 30m. Then run passes only those names, until the grant ends. status shows an active grant.",
 ].join("\n");
 
 const NOT_LINKED_AGENT_HINT = "Agent: create_guest_project starts a guest project in this folder, no account needed.";
@@ -154,6 +168,20 @@ function grid(rows: string[][]): string[] {
   return rows.map((r) => r.map((cell, i) => (i === r.length - 1 ? cell : cell.padEnd(widths[i]!))).join("  ").trimEnd());
 }
 
+/** The agent grant made in this folder for this project, if one is active. Names only. */
+function localGrantSummary(
+  projectId: string
+): { line: string; json: { context: string; names: string[]; expiresAt: string } | null } | null {
+  const active = activeGrantEntries();
+  if (active === "invalid") return { line: "Agent grant: .getmyenv/grant.json is not valid.", json: null };
+  const g = active.find(([, e]) => e.projectId === projectId)?.[1];
+  if (!g) return null;
+  return {
+    line: `Agent grant: ${g.names.join(", ")} from ${g.context}, until ${g.expiresAt}. run without a terminal passes only these names.`,
+    json: { context: g.context, names: g.names, expiresAt: g.expiresAt },
+  };
+}
+
 async function statusTool(opts: McpToolOpts): Promise<ToolResult> {
   const { who, meta } = await linked(opts);
   const current = defaultContextSlug(who, meta);
@@ -184,8 +212,11 @@ async function statusTool(opts: McpToolOpts): Promise<ToolResult> {
     for (const k of who.keys) rows.push([k.name, ...who.contexts.map((c) => k.status[c.slug] ?? "missing")]);
     lines.push(...grid(rows).map((l) => `  ${l}`));
   }
+  const grant = localGrantSummary(who.project.id);
+  if (grant) lines.push("", grant.line);
   lines.push("", `Run the app: ${run}`);
   return toolText(lines.join("\n"), {
+    agentGrant: grant?.json ?? null,
     project: who.project,
     token: {
       kind: who.token.kind,
@@ -437,6 +468,137 @@ async function askHumanTool(args: Record<string, unknown>, opts: McpToolOpts): P
   return toolText(lines.join("\n"), { context: ctx.slug, missing, expired, command });
 }
 
+/** The one open request_values page. A new request closes the previous one. */
+let openPage: ValuesPage | null = null;
+
+/** Close the request_values page, if one is open. The MCP server calls it on exit. */
+export function closeValuesPage(): void {
+  openPage?.close();
+  openPage = null;
+}
+
+/** Whether writing to this context needs the Vault password, found without asking. Wipes what it opened. */
+async function needsVaultPassword(link: Linked, ctx: ContextInfo): Promise<boolean> {
+  if (link.who.isGuest) return false;
+  try {
+    await withPagePassword("", () => writeKey(link, ctx));
+    return false;
+  } catch (err) {
+    if (err instanceof VaultPasswordNeeded) return true;
+    throw err;
+  } finally {
+    forgetUnlockedKeys();
+  }
+}
+
+function clock(ms: number): string {
+  return new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
+async function requestValuesTool(args: Record<string, unknown>, opts: McpToolOpts): Promise<ToolResult> {
+  let asked: string[] | undefined;
+  if (Array.isArray(args.names)) {
+    const checked = checkNames(args.names as string[]);
+    if ("error" in checked) return toolError(checked.error.replace(/declare_variables/g, "request_values").replace(/call ask_human_for_values so the human types the values in a hidden prompt/g, "the human types the values on the page"));
+    asked = checked.names;
+  }
+  const link = await linked(opts);
+  const ctx = resolveContext(link.who, link.meta, str(args.context));
+  assertWritable(link, ctx);
+  const cwd = process.cwd();
+
+  let names: string[];
+  if (asked) {
+    const known = new Set(link.who.keys.map((k) => k.name));
+    const fresh = asked.filter((n) => !known.has(n));
+    if (fresh.length > 0) {
+      const res = await uploadValues({ linked: link, context: ctx, pairs: Object.fromEntries(fresh.map((n) => [n, ""])) });
+      syncFromLinked(link, { added: res.declared });
+    }
+    names = asked;
+  } else {
+    const expired = link.who.keys.filter((k) => k.status[ctx.slug] === "expired").map((k) => k.name);
+    names = [...missingNames(link.who.keys, ctx.slug), ...expired];
+    if (link.who.keys.length === 0) {
+      return toolText("No variable names yet. Pass names, like [\"API_KEY\"], or declare them first with declare_variables.", {
+        context: ctx.slug,
+        names: [],
+        opened: false,
+      });
+    }
+    if (names.length === 0) {
+      return toolText(`Every variable in ${ctx.slug} has a value. Nothing to ask. To replace one, pass its name.`, {
+        context: ctx.slug,
+        names: [],
+        opened: false,
+      });
+    }
+  }
+
+  const askPassword = await needsVaultPassword(link, ctx);
+  const submit = (values: Record<string, string>, password: string): Promise<SubmitOutcome> =>
+    inFolder(cwd, async () => {
+      try {
+        return await withPagePassword(password, async () => {
+          const fresh = await linked(opts);
+          const target = resolveContext(fresh.who, fresh.meta, ctx.slug);
+          assertWritable(fresh, target);
+          const res = await uploadValues({ linked: fresh, context: target, pairs: values });
+          syncFromLinked(fresh, { added: res.set });
+          return { ok: true as const, set: res.set };
+        });
+      } catch (err) {
+        if (err instanceof VaultPasswordNeeded) return { ok: false as const, kind: "password_needed" as const };
+        if (err instanceof VaultUnlockFailed) return { ok: false as const, kind: "wrong_password" as const };
+        return { ok: false as const, kind: "error" as const, message: `Nothing was saved. ${err instanceof Error ? err.message : ""}`.trim() };
+      } finally {
+        // Later tool calls must not decrypt with keys this page unlocked.
+        forgetUnlockedKeys();
+      }
+    });
+
+  closeValuesPage();
+  const page = await startValuesPage({
+    projectName: link.who.project.name,
+    context: ctx.slug,
+    names,
+    askPassword,
+    ttlMs: REQUEST_VALUES_MS,
+    maxAttempts: REQUEST_VALUES_MAX_ATTEMPTS,
+    submit,
+  });
+  openPage = page;
+  void page.closed.then(() => {
+    if (openPage === page) openPage = null;
+  });
+  const opened = await (opts.openUrl ?? tryOpenBrowser)(page.url);
+  const until = clock(page.expiresAt);
+  const what = `${plural(names.length, "value")} in ${ctx.slug}: ${names.join(", ")}`;
+  const lines = opened
+    ? [
+        `Opened a page in the human's browser to type ${what}.`,
+        `It works once, until ${until} (${REQUEST_VALUES_DURATION}).${askPassword ? " It also asks for their Vault password, because this machine is not unlocked." : ""}`,
+        "The values go from that page to getmyenv on this machine, encrypted before upload. They never pass through you.",
+        "",
+        "Tell the human the page is open in their browser. When they say they are done, call explain_run to check.",
+        "If no page appeared, they can run npx getmyenv set --missing in their own terminal instead.",
+      ]
+    : [
+        `No browser could open. Give the human this link for ${what}:`,
+        `  ${page.url}`,
+        `It works once, until ${until}, and only in a browser on this machine. Anyone who opens it can set these names, so share it only with the human.`,
+        "When they say they are done, call explain_run to check.",
+      ];
+  return toolText(lines.join("\n"), {
+    context: ctx.slug,
+    names,
+    opened,
+    expiresAt: new Date(page.expiresAt).toISOString(),
+    asksVaultPassword: askPassword,
+    ...(opened ? {} : { url: page.url }),
+  });
+}
+
 /** The tools in CLI_MCP_TOOLS order. */
 export function getmyenvTools(opts: McpToolOpts = {}): McpTool[] {
   const tools: Array<McpTool & { name: CliMcpTool }> = [
@@ -513,10 +675,27 @@ export function getmyenvTools(opts: McpToolOpts = {}): McpTool[] {
       run: (args) => explainRunTool(args, opts),
     },
     {
+      name: "request_values",
+      title: "Request values from the human",
+      description: `Open a one-time page in the human's browser, on this machine, where they type the values for the names you pass (default: every name with no value, or expired, in the context). Names that do not exist yet are declared first. The values are encrypted on this machine and uploaded; you only get back names and when the page closes. The page works once, for ${REQUEST_VALUES_DURATION}. It needs a browser on the machine running this MCP server; otherwise use ask_human_for_values. Never ask for secret values in chat.`,
+      inputSchema: inputSchema({
+        names: {
+          type: "array",
+          items: { type: "string", minLength: 1, maxLength: 256 },
+          minItems: 1,
+          maxItems: MAX_VALUES_PER_REQUEST,
+          description: "Variable names, like [\"CLOUDFLARE_API_TOKEN\"]. Names only. Default: the names with no value in the context.",
+        },
+        context: CONTEXT_SCHEMA,
+      }),
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+      run: (args) => requestValuesTool(args, opts),
+    },
+    {
       name: "ask_human_for_values",
       title: "Ask the human for values",
       description:
-        "Get the names with no value in a context and the exact command the human runs in their own terminal to type them in a hidden prompt (`npx getmyenv set --missing`). It does not prompt. Use it whenever values are needed: never ask for secret values in chat.",
+        "Get the names with no value in a context and the exact command the human runs in their own terminal to type them in a hidden prompt (`npx getmyenv set --missing`). It does not prompt. Use it when the human prefers a terminal or request_values cannot open a browser on this machine. Never ask for secret values in chat.",
       inputSchema: inputSchema({ context: CONTEXT_SCHEMA }),
       annotations: READ_ONLY,
       run: (args) => askHumanTool(args, opts),

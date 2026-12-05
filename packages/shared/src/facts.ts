@@ -1,5 +1,13 @@
 import {
   ACCESS_GRANT_TTL_MS,
+  AGENT_GRANT_DEFAULT_DURATION,
+  AGENT_GRANT_DURATION_CHOICES,
+  AGENT_GRANT_KEEP_HOURS,
+  AGENT_GRANT_MAX_MS,
+  HANDOFF_DEFAULT_EXPIRY,
+  HANDOFF_EXPIRY_CHOICES,
+  HANDOFF_KEEP_DAYS,
+  COLLECT_PULL_DAYS,
   ACCESS_REQUEST_TTL_MS,
   INVITE_TTL_DAYS,
   LINK_REAUTH_WINDOW_MS,
@@ -70,6 +78,57 @@ export const OAUTH_FLOW_DURATION = plural(OAUTH_FLOW_TTL_MS / MINUTE_MS, "minute
 /** "15 minutes". Linking a sign-in provider needs a code entered within this long. */
 export const LINK_REAUTH_DURATION = plural(LINK_REAUTH_WINDOW_MS / MINUTE_MS, "minute");
 
+/** How long a request_values page from `getmyenv mcp` accepts values. */
+export const REQUEST_VALUES_MINUTES = 15;
+export const REQUEST_VALUES_MS = REQUEST_VALUES_MINUTES * MINUTE_MS;
+/** "15 minutes". */
+export const REQUEST_VALUES_DURATION = plural(REQUEST_VALUES_MINUTES, "minute");
+/** Wrong Vault passwords a request_values page takes before it closes. */
+export const REQUEST_VALUES_MAX_ATTEMPTS = 3;
+
+/** run hides values this long or longer in the app's output when it is not a terminal. */
+export const RUN_MASK_MIN_CHARS = 8;
+/** "1 hour", "24 hours", "7 days": a handoff --expires choice in words. */
+export function handoffExpiryDuration(ms: number): string {
+  return ms >= 2 * DAY_MS && ms % DAY_MS === 0 ? plural(ms / DAY_MS, "day") : plural(ms / HOUR_MS, "hour");
+}
+/** "1h, 24h or 7d". */
+export const HANDOFF_EXPIRY_LIST = (() => {
+  const keys = Object.keys(HANDOFF_EXPIRY_CHOICES);
+  return `${keys.slice(0, -1).join(", ")} or ${keys.at(-1)}`;
+})();
+/** "24 hours". */
+export const HANDOFF_DEFAULT_DURATION = handoffExpiryDuration(HANDOFF_EXPIRY_CHOICES[HANDOFF_DEFAULT_EXPIRY]);
+/** "7 days". The longest a handoff link works. */
+export const HANDOFF_MAX_DURATION = handoffExpiryDuration(HANDOFF_EXPIRY_CHOICES["7d"]);
+/** "7 days". How long handoff status remembers an opened or expired link. */
+export const HANDOFF_KEEP_DURATION = plural(HANDOFF_KEEP_DAYS, "day");
+
+/** Names one collect link can ask for. */
+export const COLLECT_MAX_NAMES = 20;
+/** Characters in a collect --note. */
+export const COLLECT_NOTE_MAX = 200;
+/** "7 days". How long values sent through a collect link wait for collect pull. */
+export const COLLECT_PULL_DURATION = plural(COLLECT_PULL_DAYS, "day");
+
+/** "15 minutes", "1 hour", "8 hours": a grant --for choice in words. */
+export function agentGrantDuration(ms: number): string {
+  return ms % HOUR_MS === 0 ? plural(ms / HOUR_MS, "hour") : plural(ms / MINUTE_MS, "minute");
+}
+/** "15m, 30m, 1h or 8h". */
+export const AGENT_GRANT_DURATION_LIST = (() => {
+  const keys = Object.keys(AGENT_GRANT_DURATION_CHOICES);
+  return `${keys.slice(0, -1).join(", ")} or ${keys.at(-1)}`;
+})();
+/** "30 minutes". */
+export const AGENT_GRANT_DEFAULT_WORDS = agentGrantDuration(AGENT_GRANT_DURATION_CHOICES[AGENT_GRANT_DEFAULT_DURATION]);
+/** "8 hours". The longest a grant lasts. */
+export const AGENT_GRANT_MAX_WORDS = agentGrantDuration(AGENT_GRANT_MAX_MS);
+/** "24 hours". How long grant status remembers an ended grant. */
+export const AGENT_GRANT_KEEP_WORDS = plural(AGENT_GRANT_KEEP_HOURS, "hour");
+/** Names one grant can hold. */
+export const AGENT_GRANT_MAX_NAMES = 50;
+
 export const MAX_VALUES_PER_REQUEST = 500;
 export const MAX_CIPHERTEXT_CHARS = 200_000;
 /** Plaintext that fits in MAX_CIPHERTEXT_CHARS after encryption and base64, rounded down. */
@@ -108,7 +167,7 @@ export const FACTS = {
   templateFileRecovery: "A clone with .getmyenv/template.json can start a new project with the same names.",
   templateFileNewProject: "Values, members and tokens do not carry over.",
   committedFiles:
-    "Commit .getmyenv/project.json and .getmyenv/template.json. token.json and claim.json stay local and are gitignored.",
+    "Commit .getmyenv/project.json and .getmyenv/template.json. token.json, claim.json, collect.json and grant.json stay local and are gitignored.",
   claimUnlock: `After claim, values open with the human's Vault password. The human runs npx getmyenv run -- <start command> once in a terminal to unlock. Then run works without a prompt for ${VAULT_UNLOCK_DURATION}.`,
   agentRunOrExport: `Ask the human once, in one message: where will the app run, and use getmyenv at runtime or as a manager only? Recommend runtime: npx getmyenv run -- <command> passes the values to the process, with no .env file on disk. Manager only: npx getmyenv export writes a plaintext .env for tools that read one, and the scripts stay as they are. ${RUN_WHERE} If you cannot ask, use runtime for local development.`,
   agentSecretInput:
@@ -119,6 +178,31 @@ export const FACTS = {
   pilotLimits: `Accounts created during the pilot stay free, up to ${PILOT_MAX_PROJECTS} projects you own, ${PILOT_MAX_CONTEXTS} contexts each. Projects shared with you do not count.`,
   keyLimits: `A project holds up to ${MAX_KEYS_PER_PROJECT} variable names. A guest project holds up to ${GUEST_MAX_KEYS} until it is claimed.`,
   valueLimits: `Up to ${MAX_VALUES_PER_REQUEST} values per request. Each value's ciphertext is up to ${MAX_CIPHERTEXT_CHARS.toLocaleString("en-US")} characters, about ${MAX_VALUE_TEXT_KB} KB of text.`,
+  handoffOnce: "The link works once. Anyone who has it can open it once, until it expires.",
+  handoffServer:
+    "The value is encrypted on your machine with a new random key. The key is only in the part of the link after #, which browsers never send to a server. getmyenv stores the ciphertext, deletes it when the link is opened or within minutes after it expires, and never sees the key. Until it is opened, the link is the secret.",
+  handoffPageCode:
+    "The page that opens the link runs JavaScript from getmyenv's server, the same trust as the dashboard. To skip the browser, store the value with npx getmyenv receive.",
+  handoffAgents:
+    "handoff needs a terminal, so an AI agent with a shell cannot make a link and read the value back. The MCP server has no tool for handoff or receive.",
+  collectOnce: "The link takes values once, until it expires. Opening the page does not use it up. Only sending does.",
+  collectServer: `The link holds a new public key after #, which browsers never send to a server. The page encrypts each value in the browser to that key. getmyenv stores ciphertext it cannot open, and deletes it after collect pull, or ${COLLECT_PULL_DURATION} after it was sent.`,
+  collectLocalKey:
+    "The private key that opens the values stays on this machine, in .getmyenv/collect.json, which is gitignored. Run collect pull in the same folder. collect pull deletes the key once the values are stored.",
+  collectPageCode:
+    "The page runs JavaScript from getmyenv's server, the same trust as the dashboard. It keeps nothing after it sends the values.",
+  agentGrant:
+    "An agent grant limits which names an AI agent on this machine can run with, from which context, and for how long. The server logs each use. The agent's app still sees the granted values, so the agent can read those values while the grant lasts.",
+  agentGrantShort:
+    "An agent that runs your app can read the values the app gets. An agent grant limits which names and for how long, and the server logs each use.",
+  agentGrantKey:
+    "grant encrypts only the chosen values with a new random key. The key stays on this machine in .getmyenv/grant.json, which is gitignored. getmyenv stores the ciphertext, refuses it after the grant ends, deletes it within minutes, and never has the key.",
+  agentGrantLock:
+    "grant locks the vault on this machine first, like npx getmyenv lock. A grant limits an agent only while the vault stays locked on that machine. While a grant is active in the folder, unlocking in a terminal does not keep keys in the OS keychain.",
+  agentGrantWho:
+    "grant needs a terminal, so an agent cannot grant itself. It needs a signed-in account: a guest project's key is in .getmyenv/claim.json, which an agent in the folder can read. Read-only contexts and server tokens cannot use grants.",
+  agentGrantGuard:
+    "While a grant is active, run without a terminal keeps values hidden in the output and refuses --no-mask, and export, push and handoff refuse. This guards against mistakes. It is not a security boundary.",
   vaultUnlock: `Unlocked context keys stay in the OS keychain for ${VAULT_UNLOCK_DURATION}, or until npx getmyenv lock.`,
   accessGrant: `Approval gives a machine a one-time grant for ${ACCESS_GRANT_DURATION}.`,
   accessRequest: `A machine's request waits up to ${ACCESS_REQUEST_DURATION} for approval.`,

@@ -20,6 +20,7 @@ import {
   readCachedContextKey,
   storeCachedContextKeys,
 } from "./keychain.js";
+import { activeGrantEntries } from "./grant-file.js";
 import { createAccountKeys } from "./recovery-code.js";
 
 /**
@@ -67,12 +68,31 @@ export type KeyTarget = {
 export type KeyOpts = {
   /** Make the Vault password and the context key when they do not exist yet. */
   create?: boolean;
+  /** false: never store the unlocked keys in the OS keychain. grant uses it. */
+  remember?: boolean;
 };
+
+/** The Vault password did not open the private key. */
+export class VaultUnlockFailed extends Error {
+  constructor() {
+    super("Could not unlock. Check your Vault password. Forgot it? Use your recovery code in the dashboard, Settings.");
+  }
+}
 
 /** One unlock per process: several contexts in one command prompt once. */
 const memo = new Map<number, Uint8Array>();
 /** Key version of each memo entry opened from the vault response. Keys from the keychain have none. */
 const versions = new Map<number, number>();
+
+/**
+ * Wipe every context key this process unlocked. The MCP server calls it after a
+ * request_values page submits, so later tools cannot decrypt without the human.
+ */
+export function forgetUnlockedKeys(): void {
+  for (const key of memo.values()) wipe(key);
+  memo.clear();
+  versions.clear();
+}
 
 export function fetchVault(linked: Linked): Promise<VaultInfo> {
   return linked.client.request<VaultInfo>("GET", "/api/cli/vault");
@@ -160,7 +180,7 @@ export async function contextKey(
     for (const c of vault.contexts) {
       if (opened.has(c.id)) versions.set(c.id, c.keyVersion);
     }
-    if (account) await remember(account, vault, opened);
+    if (account && opts.remember !== false) await remember(account, vault, opened);
     return key;
   } finally {
     wipe(privateKey);
@@ -200,6 +220,12 @@ async function remember(
   opened: Map<number, Uint8Array>
 ): Promise<void> {
   if (process.stdin.isTTY !== true) return;
+  // An agent runs as the same OS user. Keys in the keychain would let it past the grant.
+  const grants = activeGrantEntries();
+  if (grants === "invalid" || grants.length > 0) {
+    console.error(pc.dim("Not kept in the OS keychain: an agent grant is active in this folder.\n"));
+    return;
+  }
   const entries = vault.contexts
     .filter((c) => c.protection === "open" && c.sealedKey && opened.has(c.id))
     .map((c) => ({ contextId: c.id, sealedRaw: JSON.stringify(c.sealedKey), key: opened.get(c.id)! }));
@@ -277,9 +303,7 @@ async function holderPrivateKey(
         console.error(pc.red("Wrong Vault password. Try again.\n"));
         continue;
       }
-      throw new Error(
-        "Could not unlock. Check your Vault password. Forgot it? Use your recovery code in the dashboard, Settings."
-      );
+      throw new VaultUnlockFailed();
     }
   }
 }

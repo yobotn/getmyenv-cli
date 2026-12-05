@@ -58,6 +58,9 @@ getmyenv keeps the part that works, environment variables, and removes the file:
 | **Missing values** | `npx getmyenv set --missing` asks for every value not set yet, with hidden input. |
 | **Hosting platforms** | `npx getmyenv push vercel`, `push netlify` or `push cloudflare` copies a context with your own platform token. Values are decrypted on your machine. |
 | **Cloudflare Workers** | `npx getmyenv run -- npx wrangler dev` runs a Worker locally with no `.dev.vars` file. `push cloudflare` sets Worker secrets from the Wrangler config's environments. |
+| **One-time links** | `npx getmyenv handoff STRIPE_SECRET_KEY` makes a link that opens the value once, instead of pasting it in chat. The receiver stores it with `npx getmyenv receive '<link>'`. |
+| **Asking for values** | `npx getmyenv collect STRIPE_SECRET_KEY` makes a link that asks someone without an account for a value. Their browser encrypts it to a key only your folder holds. `collect pull` stores it. |
+| **Agents on a timer** | `npx getmyenv grant STRIPE_SECRET_KEY --for 30m` lets an AI agent on your machine run the app with that name only, for 30 minutes. The server logs each use. The agent's app still sees the value. |
 | **Backups** | `npx getmyenv backup` writes an encrypted file you keep. `restore` brings it back. |
 | **Guest projects** | Start without an account. Claim the project later to keep it. |
 
@@ -94,7 +97,7 @@ Coding agents need to know which variables a project uses. They do not need the 
 { "mcpServers": { "getmyenv": { "command": "npx", "args": ["-y", "getmyenv", "mcp"] } } }
 ```
 
-Tools: `status`, `list_contexts`, `declare_variables`, `create_guest_project`, `create_context`, `explain_run`, `ask_human_for_values`. When a value is needed, the agent gives you a command, and you type each value in a hidden prompt in your own terminal.
+Tools: `status`, `list_contexts`, `declare_variables`, `create_guest_project`, `create_context`, `explain_run`, `request_values`, `ask_human_for_values`. When a value is needed, the agent opens a one-time page in your browser on the same machine, and you type each value there. Or it gives you a command, and you type each value in a hidden prompt in your own terminal. Either way the values are encrypted on your machine and never reach the agent.
 
 ## Commands
 
@@ -108,6 +111,9 @@ Tools: `status`, `list_contexts`, `declare_variables`, `create_guest_project`, `
 | `context` | List, create or pick contexts |
 | `export` | Write a context to a plaintext `.env`, for tools that need one |
 | `push vercel` / `push netlify` / `push cloudflare` | Copy a context to your hosting platform or a Worker's secrets |
+| `handoff NAME` / `receive '<link>'` | Send one value to another person through a one-time link, instead of chat. The key is only in the link, never on the server |
+| `collect NAME` / `collect pull` | Ask someone without an account for values through a one-time link, then store them |
+| `grant NAME...` / `grant end` | Let an AI agent on this machine run the app with chosen names from one context, for a fixed time. Each use is logged |
 | `backup` / `restore` | Encrypted backups of your open contexts |
 | `guest` / `claim` | Start without an account, claim it later |
 | `lock` | Forget every unlocked context key on this machine |

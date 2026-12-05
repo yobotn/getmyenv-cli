@@ -67,6 +67,20 @@ describe("push", () => {
     await expect(pushCommand("vercel", {})).rejects.toThrow(/VERCEL_TOKEN/);
   });
 
+  it("--token-from reads the platform token from a context, and never prints it", async () => {
+    vi.stubEnv("VERCEL_TOKEN", "");
+    const { readContextValues } = await import("../lib/read-context.js");
+    vi.mocked(readContextValues).mockResolvedValueOnce({ values: { OTHER: "x" }, missing: [], key } as never);
+    await expect(pushCommand("vercel", { tokenFrom: "deploy" })).rejects.toThrow(
+      "production has no value for VERCEL_TOKEN. Add it: npx getmyenv set VERCEL_TOKEN -c production"
+    );
+    vi.mocked(readContextValues).mockResolvedValueOnce({ values: { VERCEL_TOKEN: "tok-from-context-9f2" }, missing: [], key } as never);
+    request.mockResolvedValue({ pushes: [] });
+    await pushCommand("vercel", { tokenFrom: "deploy", dryRun: true });
+    expect(out.join("\n")).toContain("Using VERCEL_TOKEN from production.");
+    expect(out.join("\n")).not.toContain("tok-from-context-9f2");
+  });
+
   it("tells a guest to claim before asking for a platform token", async () => {
     vi.stubEnv("VERCEL_TOKEN", "");
     const { ensureTokenAndLink } = await import("../lib/bootstrap.js");

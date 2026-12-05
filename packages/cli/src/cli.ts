@@ -15,8 +15,11 @@ import {
   contextListCommand,
   contextUseCommand,
 } from "./commands/context.js";
+import { collectCommand, collectPullCommand, collectStatusCommand } from "./commands/collect.js";
 import { exportCommand } from "./commands/export.js";
+import { grantCommand, grantEndCommand, grantStatusCommand } from "./commands/grant.js";
 import { guestCommand } from "./commands/guest.js";
+import { handoffCommand, handoffStatusCommand, receiveCommand } from "./commands/handoff.js";
 import { importCommand } from "./commands/import.js";
 import { pushCommand } from "./commands/push.js";
 import { lockCommand } from "./commands/lock.js";
@@ -161,6 +164,18 @@ export function buildProgram(argv: string[]): Command {
   define(program, "import").action((file: string | undefined, opts) => importCommand(file, opts));
   define(program, "export").action((opts) => exportCommand(opts));
   define(program, "push").action((provider: string, opts) => pushCommand(provider, opts));
+  const handoff = define(program, "handoff", false);
+  define(handoff, "handoff send").action((name: string, opts) => handoffCommand(name, opts));
+  define(handoff, "handoff status").action((opts) => handoffStatusCommand(opts));
+  define(program, "receive").action((link: string, opts) => receiveCommand(link, opts));
+  const collect = define(program, "collect", false);
+  define(collect, "collect ask").action((names: string[], opts) => collectCommand(names, opts));
+  define(collect, "collect status").action((opts) => collectStatusCommand(opts));
+  define(collect, "collect pull").action((opts) => collectPullCommand(opts));
+  const grant = define(program, "grant", false);
+  define(grant, "grant create").action((names: string[], opts) => grantCommand(names, opts));
+  define(grant, "grant status").action((opts) => grantStatusCommand(opts));
+  define(grant, "grant end").action((id: string | undefined, opts) => grantEndCommand(id, opts));
   define(program, "guest").action((opts) => guestCommand(opts));
   define(program, "claim").action((opts) => claimCommand(opts));
   define(program, "backup").action((opts) => backupCommand(opts));

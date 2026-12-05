@@ -1,4 +1,15 @@
-import { FACTS } from "./facts.js";
+import { AGENT_GRANT_DEFAULT_DURATION, HANDOFF_DEFAULT_EXPIRY } from "./constants.js";
+import {
+  AGENT_GRANT_DURATION_LIST,
+  AGENT_GRANT_KEEP_WORDS,
+  AGENT_GRANT_MAX_NAMES,
+  COLLECT_MAX_NAMES,
+  COLLECT_NOTE_MAX,
+  COLLECT_PULL_DURATION,
+  FACTS,
+  HANDOFF_EXPIRY_LIST,
+  HANDOFF_KEEP_DURATION,
+} from "./facts.js";
 
 /**
  * Every CLI command, argument, flag and environment variable. The CLI builds
@@ -54,6 +65,7 @@ export const CLI_MCP_TOOLS = [
   "create_guest_project",
   "create_context",
   "explain_run",
+  "request_values",
   "ask_human_for_values",
 ] as const;
 
@@ -67,6 +79,7 @@ export const CLI_MCP_TOOL_SUMMARIES: Record<CliMcpTool, string> = {
   create_guest_project: "Start a project without an account. The human claims it later with npx getmyenv claim.",
   create_context: "Add a context, like staging, optionally copying the values of an open context.",
   explain_run: "What run would pass to the app: each name and where its value comes from. Names only.",
+  request_values: "Opens a one-time page in the human's browser on this machine to type values. Encrypted here, never through the agent.",
   ask_human_for_values: "Tells the human which names are missing and the command to type them.",
 };
 
@@ -100,6 +113,11 @@ export const CLI_COMMANDS: CliCommand[] = [
         flags: "--allow-unsafe-env",
         description:
           "Run even when the context sets NODE_OPTIONS, PATH, LD_PRELOAD, GIT_*, *_PROXY or similar. The list is best effort",
+      },
+      {
+        flags: "--no-mask",
+        description:
+          "Show values in the app's output. By default, when output goes to a pipe or a file (an AI agent, CI), values from getmyenv are replaced with [getmyenv: NAME]",
       },
     ],
     examples: [
@@ -219,6 +237,11 @@ export const CLI_COMMANDS: CliCommand[] = [
         flags: "--config <file>",
         description: "Cloudflare: Wrangler config (default: wrangler.json, wrangler.jsonc or wrangler.toml here or above)",
       },
+      {
+        flags: "--token-from <context>",
+        description:
+          "Read the platform token (VERCEL_TOKEN, NETLIFY_AUTH_TOKEN or CLOUDFLARE_API_TOKEN) from this getmyenv context instead of the environment, so it never sits in a file",
+      },
       { flags: "--prune", description: "Also remove variables from this target that are not in the context" },
       { flags: "--dry-run", description: "Show what would change (names and types only) without writing" },
       CLI_YES_OPTION,
@@ -226,10 +249,132 @@ export const CLI_COMMANDS: CliCommand[] = [
     examples: [
       "npx getmyenv push vercel -c production --dry-run",
       "VERCEL_TOKEN=<token> npx getmyenv push vercel -c production",
+      "npx getmyenv push cloudflare -c production --token-from deploy",
       "NETLIFY_AUTH_TOKEN=<token> npx getmyenv push netlify -c production",
       "npx getmyenv push cloudflare -c staging --env staging",
       "CLOUDFLARE_API_TOKEN=<token> npx getmyenv push cloudflare -c production --env=",
     ],
+  },
+  {
+    name: "handoff",
+    description: "Send one value to another person through a one-time link, instead of chat",
+    args: [],
+    options: [],
+  },
+  {
+    name: "handoff send",
+    description: `Make a one-time link for one value (same as handoff NAME). ${FACTS.handoffOnce} Needs a terminal`,
+    args: [{ name: "<name>", description: "Variable name. The value comes from the context, never from argv" }],
+    options: [
+      CLI_CONTEXT_OPTION,
+      {
+        flags: "--expires <duration>",
+        description: `How long the link works: ${HANDOFF_EXPIRY_LIST}`,
+        defaultValue: HANDOFF_DEFAULT_EXPIRY,
+      },
+      { flags: "--prompt", description: "Type the value in a hidden prompt instead of reading it from the context" },
+    ],
+    isDefault: true,
+    examples: [
+      "npx getmyenv handoff STRIPE_SECRET_KEY",
+      "npx getmyenv handoff DATABASE_URL -c staging --expires 1h",
+      "npx getmyenv handoff API_KEY --prompt",
+    ],
+  },
+  {
+    name: "handoff status",
+    description: `This project's handoff links, kept ${HANDOFF_KEEP_DURATION} after they expire: name, expiry, and whether each was opened. Names only`,
+    args: [],
+    options: [],
+  },
+  {
+    name: "receive",
+    description: "Store a value from a handoff link in this project, without printing it. Opens the link, so it stops working",
+    args: [{ name: "<link>", description: "The whole link, in quotes, with the part after #" }],
+    options: [
+      CLI_CONTEXT_OPTION,
+      { flags: "--as <name>", description: "Store it under another name (default: the name it was sent with)" },
+    ],
+    examples: [
+      "npx getmyenv receive 'https://getmyenv.com/h/<id>#<key>'",
+      "npx getmyenv receive '<link>' --as STRIPE_KEY -c staging",
+    ],
+  },
+  {
+    name: "collect",
+    description: "Ask someone without an account for values through a one-time link. They type them in a browser",
+    args: [],
+    options: [],
+  },
+  {
+    name: "collect ask",
+    description: `Make a one-time link that asks for these names (same as collect NAME...). ${FACTS.collectOnce}`,
+    args: [{ name: "<names...>", description: `Up to ${COLLECT_MAX_NAMES} variable names. Values never go in the command line` }],
+    options: [
+      CLI_CONTEXT_OPTION,
+      {
+        flags: "--expires <duration>",
+        description: `How long the link takes values: ${HANDOFF_EXPIRY_LIST}`,
+        defaultValue: HANDOFF_DEFAULT_EXPIRY,
+      },
+      { flags: "--note <text>", description: `One line shown on the page, up to ${COLLECT_NOTE_MAX} characters. Plain text` },
+    ],
+    isDefault: true,
+    examples: [
+      "npx getmyenv collect STRIPE_SECRET_KEY STRIPE_WEBHOOK_SECRET",
+      "npx getmyenv collect API_KEY -c staging --expires 1h --note 'Staging key for the Acme app'",
+    ],
+  },
+  {
+    name: "collect status",
+    description: `This project's collect links: names, expiry, and whether values were sent or pulled. Values wait ${COLLECT_PULL_DURATION} for collect pull. Names only`,
+    args: [],
+    options: [],
+  },
+  {
+    name: "collect pull",
+    description: "Store the values sent through this folder's collect links in the context each link was made for. Never prints them",
+    args: [],
+    options: [],
+    examples: ["npx getmyenv collect pull"],
+  },
+  {
+    name: "grant",
+    description: "Let an AI agent on this machine run the app with chosen names from one context, for a fixed time",
+    args: [],
+    options: [],
+  },
+  {
+    name: "grant create",
+    description:
+      "Let run without a terminal pass only these names (same as grant NAME...). Locks the vault on this machine first. The server logs each use. Needs a terminal",
+    args: [{ name: "<names...>", description: `Up to ${AGENT_GRANT_MAX_NAMES} variable names. Values never go in the command line` }],
+    options: [
+      CLI_CONTEXT_OPTION,
+      {
+        flags: "--for <duration>",
+        description: `How long the grant lasts: ${AGENT_GRANT_DURATION_LIST}`,
+        defaultValue: AGENT_GRANT_DEFAULT_DURATION,
+      },
+    ],
+    isDefault: true,
+    examples: [
+      "npx getmyenv grant STRIPE_SECRET_KEY DATABASE_URL -c development --for 30m",
+      "Then the agent runs: npx getmyenv run -- npm test",
+    ],
+  },
+  {
+    name: "grant status",
+    description: `This project's agent grants, kept ${AGENT_GRANT_KEEP_WORDS} after they end: names, context, expiry and uses. Never values`,
+    args: [],
+    options: [],
+  },
+  {
+    name: "grant end",
+    description: "End agent grants now, on the server, and delete their keys here. Without an id, ends every grant made in this folder",
+    args: [{ name: "[id]", description: "A grant id from grant status" }],
+    options: [],
+    examples: ["npx getmyenv grant end"],
   },
   {
     name: "guest",

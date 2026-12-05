@@ -285,14 +285,17 @@ export async function promptChoice(
 export function ensureGitignoreHasEnv(cwd = process.cwd()): void {
   const gi = path.join(getProjectRoot(cwd), ".gitignore");
   // project.json and template.json are committed so a clone knows its project
-  // and its names. The token and the guest passphrase in claim.json stay on
-  // this machine.
+  // and its names. The token, the guest passphrase in claim.json and the keys
+  // of open collect links in collect.json and of agent grants in grant.json
+  // stay on this machine.
   const entries = [
     ".env",
     ".env.local",
     ".env.*.local",
     ".getmyenv/token.json",
     ".getmyenv/claim.json",
+    ".getmyenv/collect.json",
+    ".getmyenv/grant.json",
   ];
   let content = fs.existsSync(gi) ? fs.readFileSync(gi, "utf8") : "";
   let changed = false;

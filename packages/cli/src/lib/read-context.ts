@@ -3,7 +3,7 @@ import type { ContextInfo } from "./api.js";
 import type { Linked } from "./bootstrap.js";
 import { resolveValues, type ResolveOk, type ResolvePurpose } from "./resolve.js";
 import { assertVariableNames, type MissingKey } from "./run-env.js";
-import { contextKey } from "./vault.js";
+import { contextKey, type KeyOpts } from "./vault.js";
 
 export type ContextData = {
   sealedKey: SealedKey | null;
@@ -19,11 +19,16 @@ export type DecryptedContext = {
 };
 
 /** Check names, open the context key and decrypt every value. Runs on this machine only. */
-export async function decryptContext(linked: Linked, ctx: ContextInfo, data: ContextData): Promise<DecryptedContext> {
+export async function decryptContext(
+  linked: Linked,
+  ctx: ContextInfo,
+  data: ContextData,
+  keyOpts: Pick<KeyOpts, "remember"> = {}
+): Promise<DecryptedContext> {
   assertVariableNames([...data.values.map((v) => v.name), ...data.missing.map((m) => m.name)]);
   const values: Record<string, string> = {};
   if (data.values.length === 0) return { values, missing: data.missing, key: null };
-  const key = await contextKey(linked, { ...ctx, sealedKey: data.sealedKey });
+  const key = await contextKey(linked, { ...ctx, sealedKey: data.sealedKey }, keyOpts);
   for (const v of data.values) {
     values[v.name] = decryptSecret(key, v.name, parsePayload(v.ciphertext));
   }

@@ -1,5 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
+import { collectFilePath } from "../lib/collect-file.js";
+import { grantFilePath } from "../lib/grant-file.js";
 import { pc } from "../lib/colors.js";
 import {
   CLAIM_FILE_INVALID,
@@ -148,6 +150,16 @@ export async function unlinkCommand(opts: UnlinkOpts): Promise<void> {
     console.log(`${pc.green("✓")} Removed the unlocked keys from the OS keychain`);
   }
   if (clearFolderToken()) console.log(`${pc.green("✓")} Removed token.json`);
+  const collectFile = collectFilePath();
+  if (fs.lstatSync(collectFile, { throwIfNoEntry: false })?.isFile()) {
+    fs.unlinkSync(collectFile);
+    console.log(`${pc.green("✓")} Removed collect.json. Values sent through its links can no longer be opened.`);
+  }
+  const grantFile = grantFilePath();
+  if (fs.lstatSync(grantFile, { throwIfNoEntry: false })?.isFile()) {
+    fs.unlinkSync(grantFile);
+    console.log(`${pc.green("✓")} Removed grant.json. Agent grants made in this folder no longer work.`);
+  }
   if (keepProjectFile) {
     console.log(pc.dim("Kept project.json. It is committed, so every clone knows its project."));
   } else if (fs.existsSync(projectFile)) {

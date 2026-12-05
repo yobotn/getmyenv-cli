@@ -103,6 +103,22 @@ describe.skipIf(!fs.existsSync(BIN))("non-TTY", () => {
     expect(r.out).toContain("npx getmyenv");
   }, TEST_MS);
 
+  it("handoff refuses without a terminal, before contacting the server", async () => {
+    const r = await runCli(["handoff", "API_KEY"]);
+    expect(r.timedOut).toBe(false);
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("handoff needs a terminal");
+    expect(r.out).not.toContain("Could not reach");
+  }, TEST_MS);
+
+  it("grant refuses without a terminal, before contacting the server", async () => {
+    const r = await runCli(["grant", "API_KEY", "--for", "15m"]);
+    expect(r.timedOut).toBe(false);
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("grant needs a terminal, so an AI agent cannot grant itself");
+    expect(r.out).not.toContain("Could not reach");
+  }, TEST_MS);
+
   it("unknown commands fail", async () => {
     const r = await runCli(["nope"]);
     expect(r.code).toBe(1);

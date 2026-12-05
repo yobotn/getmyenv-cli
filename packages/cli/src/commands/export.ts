@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { refuseUnderAgentGrant } from "./grant.js";
 import { pc as pcOut, pcErr } from "../lib/colors.js";
 import { EXPORT_WARNING, formatDotenvValue, plural } from "@getmyenv/shared";
 import {
@@ -28,6 +29,7 @@ export type ExportOpts = {
  * allowed IP, and a trusted or approved machine.
  */
 export async function exportCommand(opts: ExportOpts): Promise<void> {
+  refuseUnderAgentGrant("export");
   const log = opts.stdout ? (l = "") => console.error(l) : (l = "") => console.log(l);
   const pc = opts.stdout ? pcErr : pcOut;
   const out = opts.output || ".env";

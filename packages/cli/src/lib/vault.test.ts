@@ -1,6 +1,16 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createUserKeys, generateContextKey, sealContextKey } from "@getmyenv/crypto";
 import type { Linked } from "./bootstrap.js";
-import { keychainAccount, setKeyringForTests, storeCachedContextKeys, type KeyringFactory } from "./keychain.js";
+import {
+  keychainAccount,
+  readCachedContextKey,
+  setKeyringForTests,
+  storeCachedContextKeys,
+  type KeyringFactory,
+} from "./keychain.js";
 import type { VaultContext, VaultInfo } from "./vault.js";
 
 const resolveVaultPassword = vi.fn(async (..._args: unknown[]): Promise<string> => {
@@ -8,7 +18,7 @@ const resolveVaultPassword = vi.fn(async (..._args: unknown[]): Promise<string> 
 });
 vi.mock("./guest-key.js", () => ({ resolveVaultPassword }));
 
-const { writeKey } = await import("./vault.js");
+const { VaultUnlockFailed, contextKey, forgetUnlockedKeys, writeKey } = await import("./vault.js");
 
 const API_URL = "https://getmyenv.com";
 const PROJECT_ID = "42";
@@ -123,3 +133,126 @@ describe("writeKey and the keychain cache", () => {
     expect(resolveVaultPassword).toHaveBeenCalled();
   });
 });
+
+describe("request_values page unlocks", () => {
+  it("a wrong Vault password without a terminal fails once with VaultUnlockFailed, no retry", async () => {
+    const tty = Object.getOwnPropertyDescriptor(process.stdin, "isTTY");
+    Object.defineProperty(process.stdin, "isTTY", { value: false, configurable: true });
+    resolveVaultPassword.mockResolvedValueOnce("wrong password");
+    try {
+      const { linked } = linkedFor(vaultWith({ id: 201 }));
+      process.env.GETMYENV_KEYCHAIN = "0";
+      await expect(contextKey(linked, { id: 201, slug: "development", protection: "open" })).rejects.toBeInstanceOf(VaultUnlockFailed);
+      expect(resolveVaultPassword).toHaveBeenCalledTimes(1);
+    } finally {
+      if (tty) Object.defineProperty(process.stdin, "isTTY", tty);
+      else delete (process.stdin as { isTTY?: boolean }).isTTY;
+    }
+  });
+
+  it("forgetUnlockedKeys wipes the keys this process opened, so the next write fetches again", async () => {
+    const id = 202;
+    await storeCachedContextKeys(ACCOUNT, [{ contextId: id, sealedRaw: JSON.stringify(sealed("a")), key: KEY }]);
+    const { linked, request } = linkedFor(vaultWith({ id }));
+    const target = { id, slug: "development", protection: "open" as const };
+
+    const first = await writeKey(linked, target);
+    await writeKey(linked, target);
+    expect(request).toHaveBeenCalledTimes(1);
+
+    forgetUnlockedKeys();
+    expect(Array.from(first.key).every((b) => b === 0)).toBe(true);
+
+    await writeKey(linked, target);
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+});
+
+// Each case derives a real key from a Vault password, which is slow on a busy machine.
+describe("the keychain while an agent grant is active", { timeout: 60_000 }, () => {
+  const PASSWORD = "grant-test-password";
+
+  async function realVault(id: number): Promise<VaultInfo> {
+    const user = await createUserKeys(PASSWORD);
+    return {
+      holder: "user",
+      publicKey: user.publicKey,
+      wrappedPrivateKey: user.wrapped,
+      contexts: [
+        {
+          id,
+          slug: "development",
+          protection: "open",
+          hasKey: true,
+          sealedKey: sealContextKey(generateContextKey(), user.publicKey, id),
+          keyVersion: 1,
+        },
+      ],
+      claim: null,
+    };
+  }
+
+  /** Unlock at a terminal in a fresh folder. True when the key landed in the keychain. */
+  async function unlockIn(id: number, grantFile?: string): Promise<boolean> {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "getmyenv-vault-grant-"));
+    fs.mkdirSync(path.join(dir, ".git"));
+    if (grantFile !== undefined) {
+      fs.mkdirSync(path.join(dir, ".getmyenv"));
+      fs.writeFileSync(path.join(dir, ".getmyenv", "grant.json"), grantFile);
+    }
+    const vault = await realVault(id);
+    const { linked } = linkedFor(vault);
+    const sealedKey = vault.contexts[0]!.sealedKey;
+    const tty = Object.getOwnPropertyDescriptor(process.stdin, "isTTY");
+    const prev = process.cwd();
+    Object.defineProperty(process.stdin, "isTTY", { value: true, configurable: true });
+    resolveVaultPassword.mockResolvedValueOnce(PASSWORD);
+    const err = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    process.chdir(dir);
+    try {
+      forgetUnlockedKeys();
+      await contextKey(linked, { id, slug: "development", protection: "open", sealedKey });
+      return (await readCachedContextKey(ACCOUNT, id, JSON.stringify(sealedKey))) !== null;
+    } finally {
+      process.chdir(prev);
+      forgetUnlockedKeys();
+      err.mockRestore();
+      if (tty) Object.defineProperty(process.stdin, "isTTY", tty);
+      else delete (process.stdin as { isTTY?: boolean }).isTTY;
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  const grantJson = (expiresAt: string) =>
+    JSON.stringify({
+      version: 1,
+      grants: {
+        AbCdEfGhIjKlMnOpQrStUv: {
+          key: Buffer.alloc(32, 1).toString("base64url"),
+          apiOrigin: API_URL,
+          projectId: PROJECT_ID,
+          context: "development",
+          names: ["API_KEY"],
+          expiresAt,
+          createdAt: new Date().toISOString(),
+        },
+      },
+    });
+
+  it("keeps a terminal unlock in the keychain without a grant", async () => {
+    expect(await unlockIn(301)).toBe(true);
+  });
+
+  it("does not keep it while a grant is active in the folder", async () => {
+    expect(await unlockIn(302, grantJson(new Date(Date.now() + 60_000).toISOString()))).toBe(false);
+  });
+
+  it("keeps it again once the grant has expired", async () => {
+    expect(await unlockIn(303, grantJson(new Date(Date.now() - 60_000).toISOString()))).toBe(true);
+  });
+
+  it("does not keep it when grant.json is broken", async () => {
+    expect(await unlockIn(304, "{ broken")).toBe(false);
+  });
+});
+

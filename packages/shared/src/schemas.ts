@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { NEW_MACHINE_POLICIES, PROTECTIONS } from "./constants.js";
-import { MAX_CIPHERTEXT_CHARS, MAX_VALUES_PER_REQUEST } from "./facts.js";
+import { isOwnEnvName, isUnsafeEnvName } from "./run-env.js";
+import { AGENT_GRANT_MAX_NAMES, COLLECT_MAX_NAMES, COLLECT_NOTE_MAX, MAX_CIPHERTEXT_CHARS, MAX_VALUES_PER_REQUEST } from "./facts.js";
 import {
   CONTEXT_NAME_HELP,
   CONTEXT_NAME_MAX,
@@ -82,6 +83,71 @@ export const updateContextSchema = z.object({
 });
 
 const ciphertextSchema = z.string().min(1).max(MAX_CIPHERTEXT_CHARS);
+
+/** A handoff id: 16 random bytes, base64url. The link is /h/<id>#<key>. */
+export const HANDOFF_ID_RE = /^[A-Za-z0-9_-]{22}$/;
+export const handoffIdSchema = z.string().regex(HANDOFF_ID_RE, "Invalid handoff id");
+
+/** POST /api/cli/handoffs. The ciphertext is sealed with a key the server never gets. */
+export const handoffCreateSchema = z.object({
+  name: variableNameSchema,
+  ciphertext: ciphertextSchema,
+  expiresAt: z.string().datetime({ offset: true }),
+});
+
+/** A collect request id: 16 random bytes, base64url. The link is /c/<id>#<public key>. */
+export const COLLECT_ID_RE = /^[A-Za-z0-9_-]{22}$/;
+
+/** A collect --note: one line of plain text, shown as text on the page. */
+export const collectNoteSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(COLLECT_NOTE_MAX, `The note is at most ${COLLECT_NOTE_MAX} characters.`)
+  .regex(/^[^\u0000-\u001f\u007f]*$/, "The note is one line of plain text.");
+
+/** POST /api/cli/collect. Names only: the public key stays in the link, never on the server. */
+export const collectCreateSchema = z.object({
+  context: contextSlugSchema,
+  names: z
+    .array(variableNameSchema)
+    .min(1)
+    .max(COLLECT_MAX_NAMES)
+    .refine((names) => new Set(names).size === names.length, "Names must not repeat")
+    .refine((names) => !names.some(isOwnEnvName), "Names starting with GETMYENV_ are the CLI's own settings")
+    .refine(
+      (names) => !names.some(isUnsafeEnvName),
+      "A collect link cannot ask for a name that changes how programs start, like PATH or NODE_OPTIONS"
+    ),
+  note: collectNoteSchema.optional(),
+  expiresAt: z.string().datetime({ offset: true }),
+});
+
+/** A sealed key as JSON. Bounded: a real one is about 200 characters. */
+const sealedKeyJsonSchema = z.string().min(1).max(2000);
+
+/** POST /api/collect/{id}/submit, from the page. Ciphertext only. */
+export const collectSubmitSchema = z.object({
+  sealedKey: sealedKeyJsonSchema,
+  values: z
+    .record(variableNameSchema, ciphertextSchema)
+    .refine((v) => Object.keys(v).length >= 1 && Object.keys(v).length <= COLLECT_MAX_NAMES, `Send 1 to ${COLLECT_MAX_NAMES} values`),
+});
+
+/** An agent grant id: 16 random bytes, base64url. */
+export const AGENT_GRANT_ID_RE = /^[A-Za-z0-9_-]{22}$/;
+
+/** POST /api/cli/agent-grants. Ciphertext sealed with a grant key the server never gets. */
+export const agentGrantCreateSchema = z.object({
+  context: contextSlugSchema,
+  values: z
+    .record(variableNameSchema, ciphertextSchema)
+    .refine(
+      (v) => Object.keys(v).length >= 1 && Object.keys(v).length <= AGENT_GRANT_MAX_NAMES,
+      `Grant 1 to ${AGENT_GRANT_MAX_NAMES} names`
+    ),
+  expiresAt: z.string().datetime({ offset: true }),
+});
 
 export const encryptedValueSchema = z.object({
   name: variableNameSchema,

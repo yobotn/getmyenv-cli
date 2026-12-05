@@ -94,3 +94,39 @@ export const WEBHOOK_HEADERS = {
   signature: "X-Getmyenv-Signature",
   timestamp: "X-Getmyenv-Timestamp",
 } as const;
+
+/** How long a handoff link can stay unopened. `handoff --expires` takes one of these. */
+export const HANDOFF_EXPIRY_CHOICES = { "1h": 60 * 60 * 1000, "24h": DAY_MS, "7d": 7 * DAY_MS } as const;
+export type HandoffExpiry = keyof typeof HANDOFF_EXPIRY_CHOICES;
+export const HANDOFF_DEFAULT_EXPIRY: HandoffExpiry = "24h";
+export const HANDOFF_MAX_MS = HANDOFF_EXPIRY_CHOICES["7d"];
+/** Opened and expired handoffs keep their name and times this long, for `handoff status`. Never the value. */
+export const HANDOFF_KEEP_DAYS = 7;
+export const HANDOFF_KEEP_MS = HANDOFF_KEEP_DAYS * DAY_MS;
+
+/**
+ * `collect`: a one-time link that asks someone without an account for values.
+ * The link takes values until it expires (HANDOFF_EXPIRY_CHOICES). Values sent
+ * through it wait this long for `collect pull`, then the sweeper deletes them.
+ */
+export const COLLECT_PULL_DAYS = 7;
+export const COLLECT_PULL_MS = COLLECT_PULL_DAYS * DAY_MS;
+/** Names, times and states stay this long after a link ends, for `collect status`. Never values. */
+export const COLLECT_KEEP_MS = HANDOFF_KEEP_MS;
+
+/**
+ * `grant`: lets an AI agent on this machine run the app with chosen names from
+ * one context, for a fixed time. `grant --for` takes one of these.
+ */
+export const AGENT_GRANT_DURATION_CHOICES = {
+  "15m": 15 * 60_000,
+  "30m": 30 * 60_000,
+  "1h": 60 * 60_000,
+  "8h": 8 * 60 * 60_000,
+} as const;
+export type AgentGrantDuration = keyof typeof AGENT_GRANT_DURATION_CHOICES;
+export const AGENT_GRANT_DEFAULT_DURATION: AgentGrantDuration = "30m";
+export const AGENT_GRANT_MAX_MS = AGENT_GRANT_DURATION_CHOICES["8h"];
+/** Ended and expired grants keep their names, times and use count this long, for `grant status`. Never values. */
+export const AGENT_GRANT_KEEP_HOURS = 24;
+export const AGENT_GRANT_KEEP_MS = AGENT_GRANT_KEEP_HOURS * 60 * 60_000;

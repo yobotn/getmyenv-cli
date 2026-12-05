@@ -171,6 +171,61 @@ export function openSealedKey(
   }
 }
 
+function collectAad(requestId: string, recipientPublicKey: string): string {
+  return `getmyenv:v2:collect:${requestId}:${recipientPublicKey}`;
+}
+
+/**
+ * Seal a one-time value key to the CLI that asked for values (`collect`).
+ * Same X25519 seal as context keys, bound to the request id and the
+ * recipient's public key (standard base64) instead of a context id.
+ */
+export function sealCollectKey(key: Uint8Array, recipientPublicKey: string, requestId: string): SealedKey {
+  assertKey(key);
+  const recipient = base64ToBytes(recipientPublicKey);
+  assertKey(recipient);
+  const ephemeralPrivate = x25519.utils.randomSecretKey();
+  const ephemeralPublic = x25519.getPublicKey(ephemeralPrivate);
+  const shared = x25519.getSharedSecret(ephemeralPrivate, recipient);
+  const kek = sealKek(shared, ephemeralPublic, recipient);
+  try {
+    const { nonce, ciphertext } = aesGcmEncrypt(kek, key, collectAad(requestId, recipientPublicKey));
+    return {
+      version: CRYPTO_FORMAT_VERSION,
+      algorithm: SEAL,
+      ephemeralPublicKey: bytesToBase64(ephemeralPublic),
+      nonce: bytesToBase64(nonce),
+      ciphertext: bytesToBase64(ciphertext),
+    };
+  } finally {
+    wipe(ephemeralPrivate, shared, kek);
+  }
+}
+
+/** Open a key sealed by `sealCollectKey`. Throws when the id or the private key do not match. */
+export function openCollectKey(sealed: SealedKey, privateKey: Uint8Array, requestId: string): Uint8Array {
+  if (sealed.version !== CRYPTO_FORMAT_VERSION || sealed.algorithm !== SEAL) {
+    throw new Error("Unsupported sealed key");
+  }
+  const recipientPublicKey = publicKeyFromPrivate(privateKey);
+  const recipient = base64ToBytes(recipientPublicKey);
+  const ephemeralPublic = base64ToBytes(sealed.ephemeralPublicKey);
+  const shared = x25519.getSharedSecret(privateKey, ephemeralPublic);
+  const kek = sealKek(shared, ephemeralPublic, recipient);
+  try {
+    const key = aesGcmDecrypt(
+      kek,
+      base64ToBytes(sealed.nonce),
+      base64ToBytes(sealed.ciphertext),
+      collectAad(requestId, recipientPublicKey)
+    );
+    assertKey(key);
+    return key;
+  } finally {
+    wipe(shared, kek);
+  }
+}
+
 function secretAad(name: string): string {
   return `getmyenv:v2:secret:${name}`;
 }

@@ -25,6 +25,26 @@ export type ResolveVaultPasswordOpts = {
   create?: boolean;
 };
 
+/** Set while a request_values page submits: the Vault password typed on that page, or "" for none. */
+let pagePassword: string | undefined;
+
+/** Asked for on a request_values page. The page shows the Vault password field and asks again. */
+export class VaultPasswordNeeded extends Error {
+  constructor() {
+    super("Enter your Vault password. This machine is not unlocked.");
+  }
+}
+
+/** Run `work` with the Vault password from a request_values page instead of a terminal prompt. */
+export async function withPagePassword<T>(password: string, work: () => Promise<T>): Promise<T> {
+  pagePassword = password;
+  try {
+    return await work();
+  } finally {
+    pagePassword = undefined;
+  }
+}
+
 /**
  * Guest projects wrap the guest private key with the passphrase in claim.json.
  * Use that silently so guest, set and run need no Vault password prompt.
@@ -40,6 +60,14 @@ export async function resolveVaultPassword(opts: ResolveVaultPasswordOpts): Prom
     throw new Error(
       "Guest project is missing .getmyenv/claim.json. Run it from the folder that created the project, or run: npx getmyenv claim"
     );
+  }
+
+  if (pagePassword !== undefined) {
+    if (opts.create) {
+      throw new Error("This account has no Vault password yet. Set it once in a terminal with npx getmyenv set --missing, or in the dashboard.");
+    }
+    if (!pagePassword) throw new VaultPasswordNeeded();
+    return pagePassword;
   }
 
   if (opts.create) return promptNewVaultPassword();

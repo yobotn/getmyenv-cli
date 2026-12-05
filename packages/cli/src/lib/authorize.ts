@@ -40,6 +40,24 @@ export function openBrowser(url: string): void {
   }
 }
 
+/** Open a URL and report whether a browser command started. It cannot tell whether a window appeared. */
+export function tryOpenBrowser(url: string): Promise<boolean> {
+  const command = browserCommand(url);
+  if (!command) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    try {
+      const child = spawn(command.cmd, command.args, { stdio: "ignore", detached: true, windowsHide: true });
+      child.once("spawn", () => {
+        child.unref();
+        resolve(true);
+      });
+      child.once("error", () => resolve(false));
+    } catch {
+      resolve(false);
+    }
+  });
+}
+
 export function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }

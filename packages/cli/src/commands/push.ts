@@ -1,4 +1,5 @@
 import path from "node:path";
+import { refuseUnderAgentGrant } from "./grant.js";
 import { pc } from "../lib/colors.js";
 import { pushFingerprint } from "@getmyenv/crypto";
 import {
@@ -33,6 +34,8 @@ export type PushOpts = {
   prune?: boolean;
   dryRun?: boolean;
   yes?: boolean;
+  /** Read the platform token from this getmyenv context instead of the environment. */
+  tokenFrom?: string;
 };
 
 type PastPush = {
@@ -174,6 +177,7 @@ function isProvider(p: string): p is PushProviderId {
  * reaches getmyenv.
  */
 export async function pushCommand(providerArg: string, opts: PushOpts): Promise<void> {
+  refuseUnderAgentGrant("push");
   const provider = providerArg.toLowerCase();
   if (!isProvider(provider)) {
     throw new Error(`Unknown provider: ${providerArg}. Use vercel, netlify or cloudflare.`);
@@ -194,6 +198,16 @@ export async function pushCommand(providerArg: string, opts: PushOpts): Promise<
   const tokenEnv = PUSH_TOKEN_ENV[provider];
   let token = process.env[tokenEnv]?.trim();
   let viaWrangler = false;
+  if (opts.tokenFrom) {
+    // The token stays encrypted in getmyenv and is opened here, like any value. No file, no shell env.
+    const from = resolveContext(linked.who, linked.meta, opts.tokenFrom);
+    const held = await readContextValues(linked, from.slug, "push");
+    token = held.values[tokenEnv]?.trim();
+    if (!token) {
+      throw new Error(`${from.slug} has no value for ${tokenEnv}. Add it: npx getmyenv set ${tokenEnv} -c ${from.slug}`);
+    }
+    console.log(pc.dim(`Using ${tokenEnv} from ${from.slug}.`));
+  }
   if (!token && provider === "cloudflare") {
     // No API token: use the user's own `wrangler login`, from the Worker's folder.
     const from = opts.config ? path.dirname(path.resolve(opts.config)) : process.cwd();

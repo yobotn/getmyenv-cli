@@ -2,7 +2,7 @@ import readline from "node:readline";
 import type { Readable, Writable } from "node:stream";
 import { CLI_VERSION } from "../lib/api.js";
 import { McpServer } from "../lib/mcp-protocol.js";
-import { getmyenvTools, MCP_INSTRUCTIONS } from "./mcp-tools.js";
+import { closeValuesPage, getmyenvTools, MCP_INSTRUCTIONS } from "./mcp-tools.js";
 
 export type McpOpts = { apiUrl?: string };
 
@@ -46,4 +46,6 @@ export async function mcpCommand(
     pending.add(p);
   }
   await Promise.all(pending);
+  // The client went away: a request_values page must not outlive it.
+  closeValuesPage();
 }

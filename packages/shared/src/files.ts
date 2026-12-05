@@ -39,4 +39,16 @@ export const FOLDER_FILES: readonly GetmyenvFile[] = [
     what: "Claim code and guest passphrase. Keep it private.",
     when: "Written by guest. Deleted by claim.",
   },
+  {
+    name: "collect.json",
+    kind: "gitignored",
+    what: "Private keys of open collect links. Keep it private.",
+    when: "Written by collect. Each key is deleted by collect pull.",
+  },
+  {
+    name: "grant.json",
+    kind: "gitignored",
+    what: "Keys of agent grants made in this folder. Keep it private.",
+    when: "Written by grant. Each key is deleted by grant end, or by run once the grant ends.",
+  },
 ];
