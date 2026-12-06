@@ -29,4 +29,17 @@ export const WORKS_WITH: readonly Integration[] = [
   { name: "Prisma", icon: "Prisma", href: "/docs/languages#frameworks" },
   { name: "Turborepo", icon: "Turborepo", href: "/docs/languages#frameworks" },
   { name: "PM2 and systemd", icon: "PM2", href: "/docs/languages#frameworks" },
+  { name: "Bun", icon: "Bun", href: "/guides/node-env-file-bun-deno-environment-variables" },
+  { name: "Deno", icon: "Deno", href: "/guides/node-env-file-bun-deno-environment-variables" },
+  { name: "Django", icon: "Django", href: "/guides/django-fastapi-environment-variables-without-dotenv" },
+  { name: "FastAPI", icon: "FastAPI", href: "/guides/django-fastapi-environment-variables-without-dotenv" },
+  { name: "Drizzle", icon: "Drizzle", href: "/guides/prisma-drizzle-migrations-in-production" },
+  { name: "Fly.io", icon: "Fly.io", href: "/guides/fly-io-secrets-from-a-context" },
+  { name: "Coolify", icon: "Coolify", href: "/guides/coolify-env-file-encrypted-until-deploy" },
+];
+
+/** AI coding agents that set up and run a project through the CLI or the MCP server. */
+export const AGENT_TOOLS: readonly Integration[] = [
+  { name: "Claude Code", icon: "Claude Code", href: "/docs/mcp" },
+  { name: "Cursor", icon: "Cursor", href: "/docs/mcp" },
 ];
