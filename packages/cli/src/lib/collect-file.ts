@@ -14,9 +14,12 @@ export type CollectEntry = {
   privateKey: string;
   /** The server the link points to. Pull only talks to the same one. */
   apiOrigin: string;
+  /** Empty for a link made without a project. */
   projectId: string;
-  /** Context slug the values go to. */
+  /** Context slug the values go to. Empty for a link made without a project. */
   context: string;
+  /** Only for a link made without a project: proves to the server this folder made it. */
+  pullSecret?: string;
   names: string[];
   expiresAt: string;
   createdAt: string;
@@ -34,13 +37,15 @@ export function collectFilePath(cwd = process.cwd()): string {
 function validEntry(e: unknown): e is CollectEntry {
   if (!e || typeof e !== "object") return false;
   const o = e as Record<string, unknown>;
+  const withoutProject = o.pullSecret !== undefined;
+  if (withoutProject && (typeof o.pullSecret !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(o.pullSecret))) return false;
   return (
     typeof o.privateKey === "string" &&
     /^[A-Za-z0-9_-]{43}$/.test(o.privateKey) &&
     typeof o.apiOrigin === "string" &&
     typeof o.projectId === "string" &&
     typeof o.context === "string" &&
-    isValidContextSlug(o.context) &&
+    (withoutProject ? o.projectId === "" && o.context === "" : isValidContextSlug(o.context)) &&
     Array.isArray(o.names) &&
     o.names.length > 0 &&
     o.names.every((n) => typeof n === "string" && isValidVariableName(n)) &&

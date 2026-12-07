@@ -7,6 +7,9 @@ import {
   HANDOFF_DEFAULT_EXPIRY,
   HANDOFF_EXPIRY_CHOICES,
   HANDOFF_KEEP_DAYS,
+  HANDOFF_NO_PROJECT_MAX_EXPIRY,
+  HANDOFF_PIN_DIGITS,
+  HANDOFF_PIN_MAX_ATTEMPTS,
   COLLECT_PULL_DAYS,
   ACCESS_REQUEST_TTL_MS,
   INVITE_TTL_DAYS,
@@ -103,6 +106,8 @@ export const HANDOFF_DEFAULT_DURATION = handoffExpiryDuration(HANDOFF_EXPIRY_CHO
 export const HANDOFF_MAX_DURATION = handoffExpiryDuration(HANDOFF_EXPIRY_CHOICES["7d"]);
 /** "7 days". How long handoff status remembers an opened or expired link. */
 export const HANDOFF_KEEP_DURATION = plural(HANDOFF_KEEP_DAYS, "day");
+/** "24 hours". The longest a link made without a project works. */
+export const HANDOFF_NO_PROJECT_MAX_DURATION = handoffExpiryDuration(HANDOFF_EXPIRY_CHOICES[HANDOFF_NO_PROJECT_MAX_EXPIRY]);
 
 /** Names one collect link can ask for. */
 export const COLLECT_MAX_NAMES = 20;
@@ -179,16 +184,21 @@ export const FACTS = {
   keyLimits: `A project holds up to ${MAX_KEYS_PER_PROJECT} variable names. A guest project holds up to ${GUEST_MAX_KEYS} until it is claimed.`,
   valueLimits: `Up to ${MAX_VALUES_PER_REQUEST} values per request. Each value's ciphertext is up to ${MAX_CIPHERTEXT_CHARS.toLocaleString("en-US")} characters, about ${MAX_VALUE_TEXT_KB} KB of text.`,
   handoffOnce: "The link works once. Anyone who has it can open it once, until it expires.",
+  handoffNoProject: `In a folder without a getmyenv project, handoff asks for the value in a hidden prompt and makes the link anyway. No account, no setup. These links work for at most ${HANDOFF_NO_PROJECT_MAX_DURATION}, and handoff status cannot list them.`,
   handoffServer:
     "The value is encrypted on your machine with a new random key. The key is only in the part of the link after #, which browsers never send to a server. getmyenv stores the ciphertext, deletes it when the link is opened or within minutes after it expires, and never sees the key. Until it is opened, the link is the secret.",
   handoffPageCode:
     "The page that opens the link runs JavaScript from getmyenv's server, the same trust as the dashboard. To skip the browser, store the value with npx getmyenv receive.",
+  handoffPin: `A link can also have a ${HANDOFF_PIN_DIGITS}-digit PIN. Send the PIN another way, for example by phone. The value is encrypted with the key in the link and the PIN together, and the server keeps the ciphertext until the PIN is right. After ${HANDOFF_PIN_MAX_ATTEMPTS} wrong PINs it deletes the ciphertext.`,
+  handoffSendPage:
+    "The send page runs JavaScript from getmyenv's server, the same trust as the dashboard. It encrypts the value in your browser and sends only the ciphertext. To skip the browser, use npx getmyenv handoff in a terminal.",
   handoffAgents:
     "handoff needs a terminal, so an AI agent with a shell cannot make a link and read the value back. The MCP server has no tool for handoff or receive.",
   collectOnce: "The link takes values once, until it expires. Opening the page does not use it up. Only sending does.",
   collectServer: `The link holds a new public key after #, which browsers never send to a server. The page encrypts each value in the browser to that key. getmyenv stores ciphertext it cannot open, and deletes it after collect pull, or ${COLLECT_PULL_DURATION} after it was sent.`,
   collectLocalKey:
     "The private key that opens the values stays on this machine, in .getmyenv/collect.json, which is gitignored. Run collect pull in the same folder. collect pull deletes the key once the values are stored.",
+  collectNoProject: `In a folder without a getmyenv project, collect makes the link anyway. No account, no setup. The link works for at most ${HANDOFF_NO_PROJECT_MAX_DURATION}. When the values arrive, collect pull offers to keep them encrypted in a project, with no account needed, or shows each one once in the terminal.`,
   collectPageCode:
     "The page runs JavaScript from getmyenv's server, the same trust as the dashboard. It keeps nothing after it sends the values.",
   agentGrant:

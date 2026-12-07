@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { decryptSecret, encryptSecret, parsePayload, serializePayload } from "@getmyenv/crypto";
+import { decryptSecret, deriveHandoffPinKeys, encryptSecret, parsePayload, serializePayload } from "@getmyenv/crypto";
 
 const SECRET = ["sk", "live", "handoffTestValue123"].join("_");
 const request = vi.fn();
@@ -9,6 +9,10 @@ const order: string[] = [];
 const ensure = vi.fn();
 let tokenKind = "folder";
 let protection: "open" | "locked" = "open";
+/** The folder's token: unset means a folder without a getmyenv project. */
+let session: string | undefined = "gme_folder";
+const prompted = vi.fn(async () => SECRET);
+const clients: string[] = [];
 
 vi.mock("../lib/bootstrap.js", () => ({
   ensureTokenAndLink: ensure,
@@ -27,10 +31,26 @@ vi.mock("../lib/upload.js", () => ({
   uploadValues: upload,
 }));
 vi.mock("../lib/template-file.js", () => ({ syncFromLinked: vi.fn() }));
+vi.mock("../lib/api.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../lib/api.js")>()),
+  getSessionToken: () => session,
+  resolveApiUrl: (override?: string) => override ?? "https://getmyenv.test",
+  ApiClient: class {
+    constructor(baseUrl: string, token?: string) {
+      clients.push(`${baseUrl} ${token ?? "no-token"}`);
+    }
+    request = request;
+  },
+}));
+vi.mock("../lib/fs.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../lib/fs.js")>()),
+  promptHidden: prompted,
+}));
 
 const {
   createHandoffLink,
   handoffCommand,
+  handoffStatusCommand,
   handoffStatusLines,
   parseHandoffExpiry,
   parseHandoffLink,
@@ -57,6 +77,10 @@ beforeEach(() => {
   order.length = 0;
   tokenKind = "folder";
   protection = "open";
+  session = "gme_folder";
+  clients.length = 0;
+  prompted.mockReset();
+  prompted.mockImplementation(async () => SECRET);
   request.mockReset();
   upload.mockReset();
   writeKey.mockReset();
@@ -144,6 +168,53 @@ describe("createHandoffLink", () => {
     const key = Buffer.from(fragment, "base64url");
     expect(decryptSecret(new Uint8Array(key), "API_KEY", parsePayload(body.ciphertext))).toBe(SECRET);
   });
+
+  it("with a PIN: sends a verifier, never the PIN, and only the key plus the PIN decrypts", async () => {
+    request.mockResolvedValue({ id: ID, expiresAt: "2026-12-06T00:00:00.000Z", pin: true });
+    const { link } = await createHandoffLink({
+      linked: { apiUrl: API, client: { request } as never },
+      name: "API_KEY",
+      value: SECRET,
+      expiresInMs: 3_600_000,
+      pin: "135790",
+    });
+    const key = new Uint8Array(Buffer.from(link.split("#")[1]!, "base64url"));
+    const body = request.mock.calls[0]![2];
+    expect(Object.keys(body).sort()).toEqual(["ciphertext", "expiresAt", "name", "pinVerifier"]);
+    expect(body.pinVerifier).toBe(deriveHandoffPinKeys(key, "135790").verifier);
+    expect(JSON.stringify(request.mock.calls)).not.toContain("135790");
+    const payload = parsePayload(body.ciphertext);
+    expect(() => decryptSecret(key, "API_KEY", payload)).toThrow();
+    expect(decryptSecret(deriveHandoffPinKeys(key, "135790").key, "API_KEY", payload)).toBe(SECRET);
+  });
+
+  it("with a PIN: refuses to show a link when the server did not store the PIN", async () => {
+    request.mockResolvedValue({ id: ID, expiresAt: "2026-12-06T00:00:00.000Z" });
+    await expect(
+      createHandoffLink({
+        linked: { apiUrl: API, client: { request } as never },
+        name: "API_KEY",
+        value: SECRET,
+        expiresInMs: 3_600_000,
+        pin: "135790",
+      })
+    ).rejects.toThrow("does not check PINs");
+  });
+});
+
+describe("handoffCommand --pin", () => {
+  it("prints a 6-digit PIN on stderr, apart from the link", async () => {
+    setTty(true);
+    session = undefined;
+    request.mockResolvedValue({ id: ID, expiresAt: "2026-12-06T00:00:00.000Z", pin: true });
+    const logs: string[] = [];
+    vi.spyOn(console, "log").mockImplementation((...a: unknown[]) => void logs.push(a.join(" ")));
+    await handoffCommand("API_KEY", { pin: true });
+    expect(logs).toEqual([expect.stringContaining(`${API}/h/${ID}#`)]);
+    const pinLine = out.find((l) => l.startsWith("PIN: "));
+    expect(pinLine).toMatch(/^PIN: .*\d{6}.*another way/);
+    expect(request.mock.calls[0]![2].pinVerifier).toMatch(/^[A-Za-z0-9_-]{43}$/);
+  });
 });
 
 describe("handoffCommand", () => {
@@ -188,6 +259,56 @@ describe("handoffCommand", () => {
   });
 });
 
+describe("handoffCommand in a folder without a project", () => {
+  beforeEach(() => {
+    session = undefined;
+    setTty(true);
+    request.mockResolvedValue({ id: ID, expiresAt: "2026-12-06T00:00:00.000Z" });
+  });
+
+  it("asks for the value, posts to the public route without a token, and never starts setup", async () => {
+    await handoffCommand("API_KEY", {});
+    expect(ensure).not.toHaveBeenCalled();
+    expect(prompted).toHaveBeenCalledTimes(1);
+    expect(clients).toEqual([`${API} no-token`]);
+    const [method, path, body] = request.mock.calls[0]!;
+    expect(method).toBe("POST");
+    expect(path).toBe("/api/handoffs");
+    expect(JSON.stringify(body)).not.toContain(SECRET);
+    const printed = out.join("\n");
+    expect(printed).toContain(`${API}/h/${ID}#`);
+    expect(printed).toContain("handoff status cannot list");
+    expect(printed).toContain("npx getmyenv");
+    expect(printed).not.toContain(SECRET);
+  });
+
+  it("still needs a terminal", async () => {
+    setTty(false);
+    await expect(handoffCommand("API_KEY", {})).rejects.toThrow(HANDOFF_NO_TTY);
+    expect(prompted).not.toHaveBeenCalled();
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it("refuses -c and a link longer than a day, before asking for the value", async () => {
+    await expect(handoffCommand("API_KEY", { context: "staging" })).rejects.toThrow("no context to read");
+    await expect(handoffCommand("API_KEY", { expires: "7d" })).rejects.toThrow("--expires 1h or 24h");
+    expect(prompted).not.toHaveBeenCalled();
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it("refuses a value too long to send without a project", async () => {
+    prompted.mockResolvedValueOnce("x".repeat(20_000));
+    await expect(handoffCommand("API_KEY", {})).rejects.toThrow("too long to send without a project");
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it("handoff status explains instead of starting setup", async () => {
+    await handoffStatusCommand({});
+    expect(ensure).not.toHaveBeenCalled();
+    expect(out.join("\n")).toContain("no getmyenv project");
+  });
+});
+
 describe("handoffStatusLines", () => {
   it("names only, with opened, expired and waiting states", () => {
     const now = Date.parse("2026-12-05T12:00:00Z");
@@ -202,6 +323,11 @@ describe("handoffStatusLines", () => {
     expect(lines[0]).toMatch(/^A_KEY .*opened/);
     expect(lines[1]).toMatch(/expired .*not opened/);
     expect(lines[2]).toMatch(/not opened, works until/);
+    const [locked] = handoffStatusLines(
+      [{ id: "d", name: "D", createdAt: "2026-12-05T00:00:00Z", expiresAt: "2026-12-05T02:00:00Z", openedAt: null, locked: true }],
+      now
+    );
+    expect(locked).toMatch(/too many wrong PINs/);
     expect(handoffStatusLines([])[0]).toContain("No handoff links");
   });
 });
@@ -237,6 +363,57 @@ describe("receiveCommand", () => {
       "This link is from https://evil.test"
     );
     expect(request).not.toHaveBeenCalled();
+  });
+
+  describe("with a PIN", () => {
+    const PIN = "246810";
+    const pinKeys = deriveHandoffPinKeys(key, PIN);
+    const pinCiphertext = serializePayload(encryptSecret(pinKeys.key, "API_KEY", SECRET));
+
+    async function pinServer(right = PIN) {
+      const { ApiError } = await import("../lib/api.js");
+      const goodVerifier = deriveHandoffPinKeys(key, right).verifier;
+      let left = 5;
+      request.mockImplementation(async (_m: string, _p: string, body?: { pinVerifier?: string }) => {
+        if (!body?.pinVerifier) throw new ApiError("needs a PIN", 403, "pin_required");
+        if (body.pinVerifier === goodVerifier) return { name: "API_KEY", ciphertext: pinCiphertext };
+        left -= 1;
+        if (left === 0) throw new ApiError("Too many wrong PINs. The value is deleted.", 404, "handoff_gone");
+        throw new ApiError(`Wrong PIN. ${left} tries left`, 403, "pin_wrong");
+      });
+    }
+
+    it("asks for the PIN, retries a wrong one, and decrypts with the key and the PIN", async () => {
+      setTty(true);
+      await pinServer();
+      prompted.mockResolvedValueOnce("12").mockResolvedValueOnce("111111").mockResolvedValueOnce("246 810");
+      await receiveCommand(link, {});
+      // "12" is not a PIN: no request. Then one wrong and one right.
+      expect(request).toHaveBeenCalledTimes(3);
+      expect(request.mock.calls[0]).toEqual(["POST", `/api/cli/handoffs/${ID}/open`]);
+      expect(request.mock.calls[2]![2]).toEqual({ pinVerifier: pinKeys.verifier });
+      expect(JSON.stringify(request.mock.calls)).not.toContain(PIN);
+      expect(upload.mock.calls[0]![0].pairs).toEqual({ API_KEY: SECRET });
+      expect(out.join("\n")).toContain("Wrong PIN. 4 tries left");
+      expect(out.join("\n")).not.toContain(SECRET);
+    });
+
+    it("stops when too many wrong PINs deleted the value", async () => {
+      setTty(true);
+      await pinServer();
+      prompted.mockResolvedValue("000000");
+      await expect(receiveCommand(link, {})).rejects.toThrow("Too many wrong PINs");
+      expect(upload).not.toHaveBeenCalled();
+      expect(request).toHaveBeenCalledTimes(6);
+    });
+
+    it("without a terminal, says so instead of waiting, and uses no try", async () => {
+      setTty(false);
+      await pinServer();
+      await expect(receiveCommand(link, {})).rejects.toThrow("needs a PIN");
+      expect(request).toHaveBeenCalledTimes(1);
+      expect(prompted).not.toHaveBeenCalled();
+    });
   });
 
   it("says an opened or expired link is gone", async () => {

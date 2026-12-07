@@ -14,6 +14,7 @@ import {
   serializePayload,
   serializeSealedKey,
 } from "@getmyenv/crypto";
+import { COLLECT_PULL_DURATION, FACTS } from "@getmyenv/shared";
 
 const SECRET = ["sk", "live", "collectTestValue123"].join("_");
 const request = vi.fn();
@@ -23,6 +24,15 @@ const ensure = vi.fn();
 const order: string[] = [];
 let tokenKind = "folder";
 let protection: "open" | "locked" = "open";
+/** Contexts that are Read-only whatever `protection` says. */
+const lockedSlugs = new Set<string>();
+/** The folder's token: unset means a folder without a getmyenv project. */
+let session: string | undefined = "gme_folder";
+const answers: string[] = [];
+const clients: string[] = [];
+const startSetup = vi.fn(async () => {
+  session = "gme_folder";
+});
 
 vi.mock("../lib/bootstrap.js", () => ({ ensureTokenAndLink: ensure }));
 vi.mock("../lib/context.js", () => ({
@@ -30,7 +40,7 @@ vi.mock("../lib/context.js", () => ({
     id: 1,
     slug: slug ?? "development",
     name: "Development",
-    protection,
+    protection: lockedSlugs.has(slug ?? "development") ? "locked" : protection,
   }),
 }));
 vi.mock("../lib/vault.js", () => ({ writeKey }));
@@ -41,8 +51,24 @@ vi.mock("../lib/upload.js", () => ({
   uploadValues: upload,
 }));
 vi.mock("../lib/template-file.js", () => ({ syncFromLinked: vi.fn() }));
+vi.mock("../lib/api.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../lib/api.js")>()),
+  getSessionToken: () => session,
+  resolveApiUrl: (override?: string) => override ?? "https://getmyenv.test",
+  ApiClient: class {
+    constructor(baseUrl: string, token?: string) {
+      clients.push(`${baseUrl} ${token ?? "no-token"}`);
+    }
+    request = request;
+  },
+}));
+vi.mock("../lib/fs.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../lib/fs.js")>()),
+  readLine: vi.fn(async () => answers.shift() ?? ""),
+}));
+vi.mock("./start.js", () => ({ startSetup }));
 
-const { collectCommand, collectPullCommand, collectStatusLines, openCollected, parseCollectNames } = await import(
+const { collectCommand, collectPullCommand, collectRowState, collectStatusCommand, collectStatusLines, openCollected, parseCollectNames } = await import(
   "./collect.js"
 );
 const { readCollectEntries, collectFilePath } = await import("../lib/collect-file.js");
@@ -82,6 +108,11 @@ beforeEach(() => {
   order.length = 0;
   tokenKind = "folder";
   protection = "open";
+  lockedSlugs.clear();
+  session = "gme_folder";
+  answers.length = 0;
+  clients.length = 0;
+  startSetup.mockClear();
   request.mockReset();
   upload.mockReset();
   writeKey.mockReset();
@@ -224,13 +255,72 @@ describe("collect pull", () => {
     const { ApiError } = await import("../lib/api.js");
     request.mockImplementation(async (_m: string, url: string) => {
       if (url === "/api/cli/collect") return { requests: [row()] };
-      throw new ApiError("Nothing to pull for this link.", 404, "collect_gone");
+      throw new ApiError("The values were deleted.", 404, "collect_gone", undefined, { reason: "values_deleted" });
     });
     await collectPullCommand({});
     expect(process.exitCode).toBeUndefined();
     expect(readCollectEntries()).toEqual({});
     expect(upload).not.toHaveBeenCalled();
-    expect(out.join("\n")).toContain("were deleted");
+    expect(out.join("\n")).toContain(`the values were deleted because they were not pulled within ${COLLECT_PULL_DURATION}`);
+  });
+
+  it("trusts the state the server reports: deleted values are forgotten without a pull", async () => {
+    await makeLink(["API_KEY"]);
+    // The local clock says the values are fresh; the server says they were deleted.
+    request.mockResolvedValueOnce({ requests: [row({ state: "values_deleted", valuesDeletedAt: new Date().toISOString() })] });
+    await collectPullCommand({});
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(readCollectEntries()).toEqual({});
+    expect(out.join("\n")).toContain(`not pulled within ${COLLECT_PULL_DURATION}`);
+    expect(process.exitCode).toBeUndefined();
+  });
+
+  it("a local clock running ahead does not drop the key of a link the server still calls waiting", async () => {
+    await makeLink(["API_KEY"]);
+    const past = new Date(Date.now() - 3_600_000).toISOString();
+    request.mockResolvedValueOnce({ requests: [row({ submittedAt: null, expiresAt: past, state: "waiting" })] });
+    await collectPullCommand({});
+    expect(readCollectEntries()[ID]).toBeDefined();
+    // And the other way round: the server says expired, so the key goes.
+    request.mockResolvedValueOnce({ requests: [row({ submittedAt: null, state: "expired" })] });
+    await collectPullCommand({});
+    expect(readCollectEntries()).toEqual({});
+    expect(out.join("\n")).toContain("expired with nothing sent");
+  });
+
+  it("a context made Read-only after the link: explains, keeps the key, and -c stores elsewhere", async () => {
+    const link = await makeLink(["API_KEY"]);
+    lockedSlugs.add("staging");
+    const sent = browserPayload(link, ID, { API_KEY: SECRET });
+    request.mockImplementation(async (_m: string, url: string) =>
+      url === "/api/cli/collect" ? { requests: [row({ state: "sent", readOnly: true })] } : url.endsWith("/pull") ? sent : { ok: true }
+    );
+    await collectPullCommand({});
+    const text = out.join("\n");
+    expect(text).toContain("staging is now Read-only");
+    expect(text).toContain(FACTS.readOnlyWho);
+    expect(text).toContain("collect pull -c <context>");
+    expect(text).toContain(`within ${COLLECT_PULL_DURATION}`);
+    expect(process.exitCode).toBe(1);
+    expect(order).not.toContain("unlock");
+    expect(upload).not.toHaveBeenCalled();
+    expect(readCollectEntries()[ID]).toBeDefined();
+    // -c with another Read-only context is refused the same way.
+    lockedSlugs.add("production");
+    await collectPullCommand({ context: "production" });
+    expect(upload).not.toHaveBeenCalled();
+    process.exitCode = undefined;
+    await collectPullCommand({ context: "development" });
+    expect(upload).toHaveBeenCalledWith(
+      expect.objectContaining({ context: expect.objectContaining({ slug: "development" }), pairs: { API_KEY: SECRET } })
+    );
+    expect(readCollectEntries()).toEqual({});
+    expect(process.exitCode).toBeUndefined();
+  });
+
+  it("status flags a link whose context became Read-only", () => {
+    const lines = collectStatusLines([row({ state: "sent", readOnly: true })], new Set([ID]));
+    expect(lines[0]).toContain("staging is now Read-only: npx getmyenv collect pull -c <context>");
   });
 
   it("waits on links with nothing sent yet, and forgets expired ones", async () => {
@@ -243,6 +333,141 @@ describe("collect pull", () => {
     await collectPullCommand({});
     expect(readCollectEntries()).toEqual({});
     expect(upload).not.toHaveBeenCalled();
+  });
+});
+
+describe("collect in a folder without a project", () => {
+  const PULL_SECRET = "s".repeat(43);
+  let ttyBefore: boolean | undefined;
+  beforeEach(() => {
+    session = undefined;
+    ttyBefore = process.stdin.isTTY;
+    Object.defineProperty(process.stdin, "isTTY", { value: true, configurable: true });
+  });
+  afterEach(() => {
+    Object.defineProperty(process.stdin, "isTTY", { value: ttyBefore, configurable: true });
+  });
+
+  /** Make a link without a project. Returns it, as printed. */
+  async function makeLink(): Promise<string> {
+    request.mockResolvedValueOnce({ id: ID, expiresAt: "2026-12-07T00:00:00.000Z", pullSecret: PULL_SECRET });
+    await collectCommand(["API_KEY"], {});
+    return out.find((l) => l.includes("/c/"))!;
+  }
+
+  /** The server answers the pull with what the page sent, then done. */
+  function serverSent(link: string) {
+    const sent = browserPayload(link, ID, { API_KEY: SECRET });
+    request.mockImplementation(async (_m: string, p: string) => {
+      if (p === `/api/collect/${ID}/pull`) return { state: "sent", ...sent };
+      if (p === `/api/collect/${ID}/done`) return { ok: true };
+      throw new Error(`unexpected ${p}`);
+    });
+  }
+
+  it("makes the link without a token or setup, and keeps the key and pull secret in collect.json", async () => {
+    const link = await makeLink();
+    expect(ensure).not.toHaveBeenCalled();
+    expect(clients).toEqual([`${API} no-token`]);
+    const [method, p, body] = request.mock.calls[0]!;
+    expect([method, p]).toEqual(["POST", "/api/collect"]);
+    expect(body.context).toBeUndefined();
+    expect(link.startsWith(`${API}/c/${ID}#`)).toBe(true);
+    const entry = readCollectEntries()[ID]!;
+    expect(entry.pullSecret).toBe(PULL_SECRET);
+    expect(entry.projectId).toBe("");
+    expect(JSON.stringify(request.mock.calls)).not.toContain(entry.privateKey);
+  });
+
+  it("refuses -c and a link longer than a day", async () => {
+    await expect(collectCommand(["API_KEY"], { context: "staging" })).rejects.toThrow("no context yet");
+    await expect(collectCommand(["API_KEY"], { expires: "7d" })).rejects.toThrow("--expires 1h or 24h");
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it("pull while waiting stores nothing and keeps the key", async () => {
+    await makeLink();
+    request.mockResolvedValueOnce({ state: "waiting", expiresAt: "2026-12-07T00:00:00.000Z" });
+    await collectPullCommand({});
+    expect(out.join("\n")).toContain("still waiting");
+    expect(readCollectEntries()[ID]).toBeDefined();
+  });
+
+  it("pull, yes: sets up a project, stores the values there, then clears the link", async () => {
+    const link = await makeLink();
+    serverSent(link);
+    answers.push("");
+    await collectPullCommand({});
+    expect(startSetup).toHaveBeenCalledTimes(1);
+    expect(upload).toHaveBeenCalledWith(expect.objectContaining({ pairs: { API_KEY: SECRET } }));
+    expect(request.mock.calls.map((c) => c[1])).toContain(`/api/collect/${ID}/done`);
+    expect(readCollectEntries()[ID]).toBeUndefined();
+    expect(out.join("\n")).not.toContain(SECRET);
+  });
+
+  it("pull, no then show: prints each value once, clears the link, stores nothing", async () => {
+    const link = await makeLink();
+    serverSent(link);
+    answers.push("n", "y");
+    await collectPullCommand({});
+    expect(startSetup).not.toHaveBeenCalled();
+    expect(upload).not.toHaveBeenCalled();
+    expect(out).toContain(`API_KEY=${SECRET}`);
+    expect(readCollectEntries()[ID]).toBeUndefined();
+  });
+
+  it("pull, no and no: nothing shown or cleared, the values keep waiting", async () => {
+    const link = await makeLink();
+    serverSent(link);
+    answers.push("n", "n");
+    await collectPullCommand({});
+    expect(out.join("\n")).not.toContain(SECRET);
+    expect(request.mock.calls.map((c) => c[1])).not.toContain(`/api/collect/${ID}/done`);
+    expect(readCollectEntries()[ID]).toBeDefined();
+  });
+
+  it("pull refuses -c: there is no context yet", async () => {
+    await makeLink();
+    await expect(collectPullCommand({ context: "staging" })).rejects.toThrow("no context yet");
+  });
+
+  it("pull says the values were deleted when the server tells the link's maker", async () => {
+    await makeLink();
+    const { ApiError } = await import("../lib/api.js");
+    request.mockRejectedValueOnce(new ApiError("Deleted.", 404, "collect_gone", undefined, { reason: "values_deleted" }));
+    await collectPullCommand({});
+    expect(out.join("\n")).toContain(`the values were deleted because they were not pulled within ${COLLECT_PULL_DURATION}`);
+    expect(readCollectEntries()[ID]).toBeUndefined();
+  });
+
+  it("pull needs a terminal: it asks where the values go", async () => {
+    await makeLink();
+    Object.defineProperty(process.stdin, "isTTY", { value: false, configurable: true });
+    await expect(collectPullCommand({})).rejects.toThrow("needs a terminal");
+  });
+
+  it("once the folder has a project, pull stores earlier links there without asking", async () => {
+    const link = await makeLink();
+    session = "gme_folder";
+    serverSent(link);
+    const sent = browserPayload(link, ID, { API_KEY: SECRET });
+    request.mockImplementation(async (_m: string, p: string) => {
+      if (p === "/api/cli/collect") return { requests: [] };
+      if (p === `/api/collect/${ID}/pull`) return { state: "sent", ...sent };
+      if (p === `/api/collect/${ID}/done`) return { ok: true };
+      throw new Error(`unexpected ${p}`);
+    });
+    await collectPullCommand({});
+    expect(upload).toHaveBeenCalledWith(expect.objectContaining({ pairs: { API_KEY: SECRET } }));
+    expect(readCollectEntries()[ID]).toBeUndefined();
+  });
+
+  it("status lists this folder's links without starting setup", async () => {
+    await makeLink();
+    out.length = 0;
+    await collectStatusCommand({});
+    expect(ensure).not.toHaveBeenCalled();
+    expect(out.join("\n")).toContain("API_KEY");
   });
 });
 
@@ -276,5 +501,16 @@ describe("collectStatusLines", () => {
     expect(lines[0]).toContain("A_KEY, B_KEY (development)");
     expect(lines[0]).toContain("waiting for values");
     expect(lines[1]).toContain("its key is not in this folder");
+  });
+
+  it("uses the server's state, and works it out for an older server that sends none", () => {
+    const now = Date.parse("2026-12-20T12:00:00Z");
+    const base = { id: ID, names: ["A_KEY"], context: "development", createdAt: "2026-12-05T10:00:00Z", pulledAt: null };
+    const old = { ...base, expiresAt: "2026-12-06T10:00:00Z", submittedAt: "2026-12-05T11:00:00Z" };
+    expect(collectRowState(old, now)).toBe("values_deleted");
+    expect(collectRowState({ ...old, state: "sent" }, now)).toBe("sent");
+    expect(collectRowState({ ...base, expiresAt: "2026-12-06T10:00:00Z", submittedAt: null }, now)).toBe("expired");
+    const [line] = collectStatusLines([{ ...old, state: "values_deleted" }], new Set([ID]), now);
+    expect(line).toContain(`not pulled within ${COLLECT_PULL_DURATION}, so the values were deleted`);
   });
 });

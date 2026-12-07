@@ -12,26 +12,36 @@ import {
 import {
   COLLECT_ID_RE,
   COLLECT_MAX_NAMES,
+  COLLECT_NO_PROJECT_MAX_MS,
+  HANDOFF_EXPIRY_CHOICES,
+  HANDOFF_NO_PROJECT_MAX_DURATION,
   COLLECT_PULL_DURATION,
   COLLECT_PULL_MS,
   collectNoteSchema,
+  FACTS,
   isUnsafeEnvName,
   ownEnvNameError,
   plural,
   variableNameSchema,
 } from "@getmyenv/shared";
-import { ApiError } from "../lib/api.js";
+import { ApiClient, ApiError, getSessionToken, resolveApiUrl, type ContextInfo } from "../lib/api.js";
 import { pc, pcErr } from "../lib/colors.js";
 import { ensureTokenAndLink, type Linked } from "../lib/bootstrap.js";
 import { readCollectEntries, removeCollectEntries, saveCollectEntry, type CollectEntry } from "../lib/collect-file.js";
 import { resolveContext } from "../lib/context.js";
+import { readLine } from "../lib/fs.js";
 import { syncFromLinked } from "../lib/template-file.js";
 import { assertWritable, uploadValues } from "../lib/upload.js";
 import { writeKey } from "../lib/vault.js";
+import { refuseUnderAgentGrant } from "./grant.js";
 import { parseHandoffExpiry } from "./handoff.js";
 import { invalidNameMessage, looksLikeSecret, SECRET_NAME_MESSAGE } from "./set.js";
 
 export type CollectOpts = { context?: string; apiUrl?: string; expires?: string; note?: string };
+export type CollectPullOpts = { context?: string; apiUrl?: string };
+
+/** Where a link stands. The server decides it with its own clock. */
+export type CollectState = "waiting" | "expired" | "sent" | "pulled" | "values_deleted";
 
 /** A collect link as `collect status` and `collect pull` see it. Names and times only. */
 export type CollectRow = {
@@ -42,7 +52,47 @@ export type CollectRow = {
   expiresAt: string;
   submittedAt: string | null;
   pulledAt: string | null;
+  /** Older servers leave these out. */
+  state?: CollectState;
+  readOnly?: boolean;
 };
+
+/** The server's state, or for an older server the same rule worked out here. */
+export function collectRowState(r: CollectRow, now = Date.now()): CollectState {
+  if (r.state) return r.state;
+  if (r.pulledAt) return "pulled";
+  if (r.submittedAt) return new Date(r.submittedAt).getTime() + COLLECT_PULL_MS <= now ? "values_deleted" : "sent";
+  return new Date(r.expiresAt).getTime() <= now ? "expired" : "waiting";
+}
+
+const valuesDeleted = (names: string[]) =>
+  `${names.join(", ")}: the values were deleted because they were not pulled within ${COLLECT_PULL_DURATION}. Make a new link.`;
+
+type GoneReason = "values_deleted" | "expired" | "gone";
+
+/** A 404 collect_gone from a pull, with the reason the server gives the link's maker. */
+function goneReason(err: unknown): GoneReason | null {
+  if (!(err instanceof ApiError) || err.code !== "collect_gone") return null;
+  const reason = err.body?.reason;
+  return reason === "values_deleted" || reason === "expired" ? reason : "gone";
+}
+
+function goneMessage(names: string[], reason: GoneReason): string {
+  if (reason === "values_deleted") return valuesDeleted(names);
+  if (reason === "expired") return `${names.join(", ")}: the link expired with nothing sent.`;
+  return `${names.join(", ")}: the link ended without values to pull. Make a new one if you still need them.`;
+}
+
+/** The context is Read-only: say who sets its values, how to pull elsewhere, and the deadline. */
+function readOnlyMessage(slug: string): string {
+  return `${slug} is now Read-only. ${FACTS.readOnlyWho} Store the values in another context: npx getmyenv collect pull -c <context>. Values not pulled within ${COLLECT_PULL_DURATION} of being sent are deleted.`;
+}
+
+/** Check the target context before unlocking anything. */
+function assertCanStore(linked: Linked, ctx: ContextInfo): void {
+  if (ctx.protection === "locked") throw new Error(readOnlyMessage(ctx.slug));
+  assertWritable(linked, ctx);
+}
 
 /** Valid, distinct names, in the order given. Throws on the first bad one. */
 export function parseCollectNames(raw: string[]): string[] {
@@ -97,6 +147,12 @@ export async function collectCommand(rawNames: string[], opts: CollectOpts): Pro
   }
   const expiresInMs = parseHandoffExpiry(opts.expires);
 
+  // No project here: ask anyway. Where the values go is decided when they arrive.
+  if (!getSessionToken()) {
+    await collectWithoutProject(names, note, expiresInMs, opts);
+    return;
+  }
+
   const linked = await ensureTokenAndLink({ apiUrl: opts.apiUrl });
   refuseServerToken(linked);
   const ctx = resolveContext(linked.who, linked.meta, opts.context);
@@ -135,21 +191,97 @@ export async function collectCommand(rawNames: string[], opts: CollectOpts): Pro
   }
 }
 
+/** `--expires` choices a link without a project may use: "1h or 24h". */
+function noProjectExpiryList(): string {
+  const keys = Object.entries(HANDOFF_EXPIRY_CHOICES)
+    .filter(([, ms]) => ms <= COLLECT_NO_PROJECT_MAX_MS)
+    .map(([k]) => k);
+  return keys.length > 1 ? `${keys.slice(0, -1).join(", ")} or ${keys.at(-1)}` : keys.join("");
+}
+
+/**
+ * `collect NAME...` in a folder without a getmyenv project. Same encryption:
+ * the private key stays in .getmyenv/collect.json. The server limits these
+ * links by IP and hands back a pull secret, so only this folder can pull.
+ */
+async function collectWithoutProject(
+  names: string[],
+  note: string | undefined,
+  expiresInMs: number,
+  opts: CollectOpts
+): Promise<void> {
+  if (opts.context) {
+    throw new Error(
+      "This folder has no getmyenv project, so there is no context yet. Drop -c. When the values arrive, collect pull asks where to keep them."
+    );
+  }
+  if (expiresInMs > COLLECT_NO_PROJECT_MAX_MS) {
+    throw new Error(
+      `Without a project, a link works for at most ${HANDOFF_NO_PROJECT_MAX_DURATION}. Use --expires ${noProjectExpiryList()}, or run collect in a getmyenv project folder.`
+    );
+  }
+  readCollectEntries();
+  const apiUrl = resolveApiUrl(opts.apiUrl);
+  const client = new ApiClient(apiUrl);
+  const { publicKey, privateKey } = generateKeypair();
+  try {
+    const expiresAt = new Date(Date.now() + expiresInMs).toISOString();
+    const res = await client.request<{ id: string; expiresAt: string; pullSecret: string }>("POST", "/api/collect", {
+      names,
+      ...(note ? { note } : {}),
+      expiresAt,
+    });
+    if (!COLLECT_ID_RE.test(res.id) || !/^[A-Za-z0-9_-]{43}$/.test(res.pullSecret ?? "")) {
+      throw new Error("The server sent an invalid answer. No link was made.");
+    }
+    saveCollectEntry(res.id, {
+      privateKey: bytesToBase64Url(privateKey),
+      apiOrigin: new URL(apiUrl).origin,
+      projectId: "",
+      context: "",
+      pullSecret: res.pullSecret,
+      names,
+      expiresAt: res.expiresAt,
+      createdAt: new Date().toISOString(),
+    });
+    console.log(collectLink(apiUrl, res.id, publicKey));
+    console.error("");
+    console.error(
+      `${pcErr.green("✓")} One-time link asking for ${names.join(", ")}. It takes values once, until ${formatTime(res.expiresAt)}.`
+    );
+    console.error(pcErr.dim("Send it to the person who has the values. They need no account, and neither do you."));
+    console.error(pcErr.dim("When they have sent them, run this in this folder: npx getmyenv collect pull"));
+  } finally {
+    wipe(privateKey);
+  }
+}
+
 /** One line per link for `collect status`. */
 export function collectStatusLines(rows: CollectRow[], localIds: Set<string>, now = Date.now()): string[] {
   if (rows.length === 0) return ["No collect links in this project. Make one: npx getmyenv collect NAME"];
   return rows.map((r) => {
-    const state = r.pulledAt
-      ? `pulled ${formatTime(r.pulledAt)}`
-      : r.submittedAt && new Date(r.submittedAt).getTime() + COLLECT_PULL_MS <= now
-        ? `sent ${formatTime(r.submittedAt)}, not pulled within ${COLLECT_PULL_DURATION}, so the values were deleted`
-        : r.submittedAt
-        ? localIds.has(r.id)
-          ? `sent ${formatTime(r.submittedAt)}, waiting: npx getmyenv collect pull`
-          : `sent ${formatTime(r.submittedAt)}, its key is not in this folder`
-        : new Date(r.expiresAt).getTime() <= now
-          ? `expired ${formatTime(r.expiresAt)}, nothing sent`
-          : `waiting for values until ${formatTime(r.expiresAt)}`;
+    const sent = r.submittedAt ? `sent ${formatTime(r.submittedAt)}` : "sent";
+    let state: string;
+    switch (collectRowState(r, now)) {
+      case "pulled":
+        state = `pulled ${formatTime(r.pulledAt ?? r.createdAt)}`;
+        break;
+      case "values_deleted":
+        state = `${sent}, not pulled within ${COLLECT_PULL_DURATION}, so the values were deleted`;
+        break;
+      case "sent":
+        state = !localIds.has(r.id)
+          ? `${sent}, its key is not in this folder`
+          : r.readOnly
+            ? `${sent}, but ${r.context} is now Read-only: npx getmyenv collect pull -c <context>`
+            : `${sent}, waiting: npx getmyenv collect pull`;
+        break;
+      case "expired":
+        state = `expired ${formatTime(r.expiresAt)}, nothing sent`;
+        break;
+      default:
+        state = `waiting for values until ${formatTime(r.expiresAt)}`;
+    }
     return `${r.names.join(", ")} (${r.context})  made ${formatTime(r.createdAt)}  ${state}`;
   });
 }
@@ -161,6 +293,16 @@ async function listRows(linked: Linked): Promise<CollectRow[]> {
 
 /** `collect status`: this project's links. Names only. */
 export async function collectStatusCommand(opts: { apiUrl?: string }): Promise<void> {
+  if (!getSessionToken()) {
+    const local = Object.values(readCollectEntries()).filter((e) => e.pullSecret);
+    if (local.length === 0) {
+      console.log("No collect links from this folder. Make one: npx getmyenv collect NAME");
+      return;
+    }
+    for (const e of local) console.log(`${e.names.join(", ")}  made ${formatTime(e.createdAt)}  works until ${formatTime(e.expiresAt)}`);
+    console.log(pc.dim("Check for values: npx getmyenv collect pull"));
+    return;
+  }
   const linked = await ensureTokenAndLink({ apiUrl: opts.apiUrl });
   refuseServerToken(linked);
   const local = new Set(Object.keys(readCollectEntries()));
@@ -193,15 +335,23 @@ export function openCollected(
   }
 }
 
-/** `collect pull`: store every value sent through this folder's links. Never prints a value. */
-export async function collectPullCommand(opts: { apiUrl?: string }): Promise<void> {
+/**
+ * `collect pull`: store every value sent through this folder's links, in the
+ * context each link was made for, or in `-c`. Never prints a value.
+ */
+export async function collectPullCommand(opts: CollectPullOpts): Promise<void> {
+  if (!getSessionToken()) {
+    await pullWithoutProject(opts);
+    return;
+  }
   const linked = await ensureTokenAndLink({ apiUrl: opts.apiUrl });
   refuseServerToken(linked);
   const origin = new URL(linked.apiUrl).origin;
   const local = Object.entries(readCollectEntries()).filter(
     ([, e]) => e.projectId === linked.who.project.id && e.apiOrigin === origin
   );
-  if (local.length === 0) {
+  const madeWithoutProject = Object.values(readCollectEntries()).some((e) => e.pullSecret && e.apiOrigin === origin);
+  if (local.length === 0 && !madeWithoutProject) {
     console.log("No collect links from this folder are waiting. Make one: npx getmyenv collect NAME");
     return;
   }
@@ -212,33 +362,39 @@ export async function collectPullCommand(opts: { apiUrl?: string }): Promise<voi
   let failed = 0;
   for (const [id, entry] of local) {
     const row = rows.get(id);
-    if (!row || row.pulledAt) {
+    const state = row ? collectRowState(row) : "pulled";
+    if (state === "pulled") {
       done.push(id);
       continue;
     }
-    if (!row.submittedAt) {
-      if (new Date(row.expiresAt).getTime() <= Date.now()) {
-        console.log(pc.dim(`${entry.names.join(", ")}: the link expired with nothing sent.`));
-        done.push(id);
-      } else {
-        waiting++;
-      }
+    if (state === "values_deleted") {
+      // The server deleted values nobody pulled in time. The key opens nothing now.
+      console.log(pc.dim(valuesDeleted(entry.names)));
+      done.push(id);
+      continue;
+    }
+    if (state === "expired") {
+      console.log(pc.dim(`${entry.names.join(", ")}: the link expired with nothing sent.`));
+      done.push(id);
+      continue;
+    }
+    if (state === "waiting") {
+      waiting++;
       continue;
     }
     try {
-      const ctx = resolveContext(linked.who, linked.meta, entry.context);
-      assertWritable(linked, ctx);
+      const ctx = resolveContext(linked.who, linked.meta, opts.context ?? entry.context);
+      // A context made Read-only after the link: keep the key, so -c can still store the values.
+      assertCanStore(linked, ctx);
       // Unlock first: a wrong Vault password must not leave values half stored.
       await writeKey(linked, ctx);
       let sent: { sealedKey: string; values: Record<string, string> };
       try {
         sent = await linked.client.request("POST", `/api/cli/collect/${id}/pull`);
       } catch (err) {
-        if (err instanceof ApiError && err.code === "collect_gone") {
-          // The sweeper deleted values not pulled in time. The key opens nothing now.
-          console.log(
-            pc.dim(`${entry.names.join(", ")}: the values were not pulled within ${COLLECT_PULL_DURATION}, so they were deleted. Make a new link.`)
-          );
+        const gone = goneReason(err);
+        if (gone) {
+          console.log(pc.dim(goneMessage(entry.names, gone)));
           done.push(id);
           continue;
         }
@@ -268,9 +424,132 @@ export async function collectPullCommand(opts: { apiUrl?: string }): Promise<voi
     }
   }
   removeCollectEntries(done);
+  // Links made here before this folder had a project: their values go to this project now.
+  const earlier = await fetchWithoutProject(linked.apiUrl);
+  if (earlier.received.length > 0) {
+    try {
+      for (const n of await keepInProject(linked, earlier.received, opts.context)) if (!added.includes(n)) added.push(n);
+    } catch (err) {
+      failed++;
+      console.error(pcErr.yellow(err instanceof Error ? err.message : String(err)));
+    }
+  }
+  waiting += earlier.waiting;
   if (added.length > 0) {
     syncFromLinked(linked, { added: added.filter((n) => !linked.who.keys.some((k) => k.name === n)) });
   }
   if (waiting > 0) console.log(pc.dim(`${plural(waiting, "link")} still waiting for values. Check: npx getmyenv collect status`));
   if (failed > 0) process.exitCode = 1;
+}
+
+type Received = { id: string; entry: CollectEntry; values: Record<string, string> };
+
+/**
+ * Ask the server about this folder's links made without a project, with each
+ * link's pull secret. Decrypts what was sent. Forgets links that ended.
+ */
+async function fetchWithoutProject(apiUrl: string): Promise<{ received: Received[]; waiting: number }> {
+  const origin = new URL(apiUrl).origin;
+  const local = Object.entries(readCollectEntries()).filter(([, e]) => e.pullSecret && e.apiOrigin === origin);
+  const client = new ApiClient(apiUrl);
+  const received: Received[] = [];
+  const ended: string[] = [];
+  let waiting = 0;
+  for (const [id, entry] of local) {
+    let res: { state: "waiting"; expiresAt: string } | { state: "sent"; sealedKey: string; values: Record<string, string> };
+    try {
+      res = await client.request("POST", `/api/collect/${id}/pull`, { pullSecret: entry.pullSecret });
+    } catch (err) {
+      const gone = goneReason(err);
+      if (gone) {
+        console.log(pc.dim(goneMessage(entry.names, gone)));
+        ended.push(id);
+        continue;
+      }
+      throw err;
+    }
+    if (res.state === "waiting") {
+      waiting++;
+      continue;
+    }
+    try {
+      received.push({ id, entry, values: openCollected(id, entry, res) });
+    } catch {
+      ended.push(id);
+      console.error(pcErr.yellow(`${entry.names.join(", ")}: the values could not be decrypted with this folder's key. Make a new link.`));
+    }
+  }
+  removeCollectEntries(ended);
+  return { received, waiting };
+}
+
+/** Tell the server the values were kept or shown, then forget the key. */
+async function finishWithoutProject(apiUrl: string, items: Received[]): Promise<void> {
+  const client = new ApiClient(apiUrl);
+  for (const r of items) {
+    await client.request("POST", `/api/collect/${r.id}/done`, { pullSecret: r.entry.pullSecret });
+  }
+  removeCollectEntries(items.map((r) => r.id));
+}
+
+/** Store received values in the linked project's context, or `-c`. Returns the names stored. */
+async function keepInProject(linked: Linked, items: Received[], context?: string): Promise<string[]> {
+  const ctx = resolveContext(linked.who, linked.meta, context);
+  assertCanStore(linked, ctx);
+  await writeKey(linked, ctx);
+  const pairs: Record<string, string> = {};
+  for (const r of items) Object.assign(pairs, r.values);
+  const names = Object.keys(pairs);
+  if (names.length > 0) await uploadValues({ linked, context: ctx, pairs });
+  await finishWithoutProject(linked.apiUrl, items);
+  console.log(`${pc.green("✓")} ${names.join(", ") || "nothing"} ${pc.dim(`set in ${ctx.slug} from a collect link`)}`);
+  return names;
+}
+
+/**
+ * `collect pull` in a folder without a project. The values are already here,
+ * so this is the moment to choose: keep them encrypted in a project (no
+ * account needed), or see each one once. Never a .env file.
+ */
+async function pullWithoutProject(opts: CollectPullOpts): Promise<void> {
+  refuseUnderAgentGrant("collect pull");
+  if (opts.context) {
+    throw new Error("This folder has no getmyenv project, so there is no context yet. Drop -c: collect pull asks where to keep the values.");
+  }
+  const apiUrl = resolveApiUrl(opts.apiUrl);
+  const hasLinks = Object.values(readCollectEntries()).some((e) => e.pullSecret);
+  if (!hasLinks) {
+    console.log("No collect links from this folder are waiting. Make one: npx getmyenv collect NAME");
+    return;
+  }
+  if (!process.stdin.isTTY) {
+    throw new Error(
+      "collect pull needs a terminal in a folder without a project: it asks where to keep the values. Ask the human to run it in a terminal."
+    );
+  }
+  const { received, waiting } = await fetchWithoutProject(apiUrl);
+  if (received.length === 0) {
+    if (waiting > 0) console.log(`${plural(waiting, "link")} still waiting for values. Run collect pull again later.`);
+    return;
+  }
+  const names = [...new Set(received.flatMap((r) => Object.keys(r.values)))];
+  console.error(`${pcErr.green("✓")} Values arrived: ${names.join(", ") || "nothing"}.`);
+  const keep = (await readLine("Keep them encrypted in a getmyenv project? No account needed. [Y/n] ")).trim().toLowerCase();
+  if (keep === "" || keep === "y" || keep === "yes") {
+    const { startSetup } = await import("./start.js");
+    await startSetup({ apiUrl: opts.apiUrl, thenContinue: true });
+    const linked = await ensureTokenAndLink({ apiUrl: opts.apiUrl, quiet: true });
+    const stored = await keepInProject(linked, received);
+    if (stored.length > 0) syncFromLinked(linked, { added: stored.filter((n) => !linked.who.keys.some((k) => k.name === n)) });
+    console.error(pcErr.dim("Run your app with them: npx getmyenv run -- <your command>"));
+    return;
+  }
+  const show = (await readLine("Show each value once here instead? [y/N] ")).trim().toLowerCase();
+  if (show !== "y" && show !== "yes") {
+    console.error(pcErr.dim(`Nothing was stored. The values wait up to ${COLLECT_PULL_DURATION}: run collect pull again.`));
+    return;
+  }
+  for (const r of received) for (const [name, value] of Object.entries(r.values)) console.log(`${name}=${value}`);
+  await finishWithoutProject(apiUrl, received);
+  console.error(pcErr.dim("Shown once. The server deleted them. Copy them where they belong, then clear this terminal."));
 }

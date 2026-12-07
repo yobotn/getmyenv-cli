@@ -111,12 +111,15 @@ export class ApiError extends Error {
   code?: string;
   /** What to do next, from the server. Printed under the message. */
   hint?: string;
-  constructor(message: string, status: number, code?: string, hint?: string) {
+  /** The whole error body, for fields one command reads, like `attemptsLeft`. */
+  body?: Record<string, unknown>;
+  constructor(message: string, status: number, code?: string, hint?: string, body?: Record<string, unknown>) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.code = code;
     this.hint = hint;
+    this.body = body;
   }
 }
 
@@ -190,8 +193,10 @@ export class ApiClient {
             let serverMessage: string | undefined;
             let code: string | undefined;
             let hint: string | undefined;
+            let errorBody: Record<string, unknown> | undefined;
             try {
               const data = (await res.json()) as { error?: string; code?: unknown; hint?: unknown };
+              if (data && typeof data === "object") errorBody = data as Record<string, unknown>;
               serverMessage = data.error;
               if (typeof data.code === "string") code = data.code;
               if (typeof data.hint === "string" && data.hint.trim()) hint = data.hint.trim();
@@ -206,7 +211,7 @@ export class ApiClient {
                 code
               );
             }
-            throw new ApiError(serverMessage ?? `HTTP ${res.status}`, res.status, code, hint);
+            throw new ApiError(serverMessage ?? `HTTP ${res.status}`, res.status, code, hint, errorBody);
           }
           if (res.status === 204) return undefined as T;
           try {

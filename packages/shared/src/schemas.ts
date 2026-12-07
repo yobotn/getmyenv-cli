@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { NEW_MACHINE_POLICIES, PROTECTIONS } from "./constants.js";
+import { HANDOFF_NO_PROJECT_MAX_CIPHERTEXT_CHARS, NEW_MACHINE_POLICIES, PROTECTIONS } from "./constants.js";
 import { isOwnEnvName, isUnsafeEnvName } from "./run-env.js";
 import { AGENT_GRANT_MAX_NAMES, COLLECT_MAX_NAMES, COLLECT_NOTE_MAX, MAX_CIPHERTEXT_CHARS, MAX_VALUES_PER_REQUEST } from "./facts.js";
 import {
@@ -88,11 +88,29 @@ const ciphertextSchema = z.string().min(1).max(MAX_CIPHERTEXT_CHARS);
 export const HANDOFF_ID_RE = /^[A-Za-z0-9_-]{22}$/;
 export const handoffIdSchema = z.string().regex(HANDOFF_ID_RE, "Invalid handoff id");
 
+/**
+ * A handoff PIN verifier: 32 bytes, base64url. Derived from the link's key and
+ * the PIN (deriveHandoffPinKeys in @getmyenv/crypto), so it reveals neither.
+ */
+export const handoffPinVerifierSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/, "Invalid PIN verifier");
+
 /** POST /api/cli/handoffs. The ciphertext is sealed with a key the server never gets. */
 export const handoffCreateSchema = z.object({
   name: variableNameSchema,
   ciphertext: ciphertextSchema,
   expiresAt: z.string().datetime({ offset: true }),
+  /** Set when the link has a PIN. The server checks it before it releases the ciphertext. */
+  pinVerifier: handoffPinVerifierSchema.optional(),
+});
+
+/** POST .../handoffs/<id>/open. The PIN verifier, when the link has a PIN. */
+export const handoffOpenSchema = z.object({
+  pinVerifier: handoffPinVerifierSchema.optional(),
+});
+
+/** A handoff made without a project: one smaller value, no token. */
+export const handoffNoProjectCreateSchema = handoffCreateSchema.extend({
+  ciphertext: z.string().min(1).max(HANDOFF_NO_PROJECT_MAX_CIPHERTEXT_CHARS),
 });
 
 /** A collect request id: 16 random bytes, base64url. The link is /c/<id>#<public key>. */
@@ -127,6 +145,11 @@ export const collectCreateSchema = z.object({
 const sealedKeyJsonSchema = z.string().min(1).max(2000);
 
 /** POST /api/collect/{id}/submit, from the page. Ciphertext only. */
+/** A collect link made without a project: no context, and the CLI proves it made the link with a pull secret. */
+export const collectNoProjectCreateSchema = collectCreateSchema.omit({ context: true });
+/** The secret the CLI got when it made a link without a project: 32 random bytes, base64url. */
+export const collectPullSecretSchema = z.object({ pullSecret: z.string().regex(/^[A-Za-z0-9_-]{43}$/, "Invalid pull secret") });
+
 export const collectSubmitSchema = z.object({
   sealedKey: sealedKeyJsonSchema,
   values: z

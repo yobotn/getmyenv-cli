@@ -105,6 +105,23 @@ export const HANDOFF_KEEP_DAYS = 7;
 export const HANDOFF_KEEP_MS = HANDOFF_KEEP_DAYS * DAY_MS;
 
 /**
+ * `handoff` in a folder without a getmyenv project: no token, so the server
+ * limits these links by IP and in total, and keeps them shorter and smaller.
+ */
+export const HANDOFF_NO_PROJECT_MAX_EXPIRY: HandoffExpiry = "24h";
+export const HANDOFF_NO_PROJECT_MAX_MS = HANDOFF_EXPIRY_CHOICES[HANDOFF_NO_PROJECT_MAX_EXPIRY];
+/** Links one IP can make per hour without a project. */
+export const HANDOFF_NO_PROJECT_PER_HOUR = 10;
+/** Unopened links without a project, for every sender together. */
+export const HANDOFF_NO_PROJECT_MAX_ACTIVE = 500;
+/** Ciphertext characters for one value sent without a project: a key or a certificate fits. */
+export const HANDOFF_NO_PROJECT_MAX_CIPHERTEXT_CHARS = 16_384;
+/** Wrong PINs a handoff link takes before the server deletes its ciphertext. */
+export const HANDOFF_PIN_MAX_ATTEMPTS = 5;
+/** Digits in a handoff PIN. Same as HANDOFF_PIN_LENGTH in @getmyenv/crypto. */
+export const HANDOFF_PIN_DIGITS = 6;
+
+/**
  * `collect`: a one-time link that asks someone without an account for values.
  * The link takes values until it expires (HANDOFF_EXPIRY_CHOICES). Values sent
  * through it wait this long for `collect pull`, then the sweeper deletes them.
@@ -113,6 +130,16 @@ export const COLLECT_PULL_DAYS = 7;
 export const COLLECT_PULL_MS = COLLECT_PULL_DAYS * DAY_MS;
 /** Names, times and states stay this long after a link ends, for `collect status`. Never values. */
 export const COLLECT_KEEP_MS = HANDOFF_KEEP_MS;
+/**
+ * `collect` in a folder without a getmyenv project: no token, so the server
+ * limits these links by IP and in total, like handoff without a project. The
+ * CLI keeps a pull secret; the server stores only its hash.
+ */
+export const COLLECT_NO_PROJECT_MAX_MS = HANDOFF_NO_PROJECT_MAX_MS;
+/** Links one IP can make per hour without a project. */
+export const COLLECT_NO_PROJECT_PER_HOUR = 10;
+/** Links without a project waiting for values, for every sender together. */
+export const COLLECT_NO_PROJECT_MAX_ACTIVE = 500;
 
 /**
  * `grant`: lets an AI agent on this machine run the app with chosen names from

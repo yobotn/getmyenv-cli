@@ -1,4 +1,4 @@
-import { AGENT_GRANT_DEFAULT_DURATION, HANDOFF_DEFAULT_EXPIRY } from "./constants.js";
+import { AGENT_GRANT_DEFAULT_DURATION, HANDOFF_DEFAULT_EXPIRY, HANDOFF_PIN_DIGITS, HANDOFF_PIN_MAX_ATTEMPTS } from "./constants.js";
 import {
   AGENT_GRANT_DURATION_LIST,
   AGENT_GRANT_KEEP_WORDS,
@@ -264,7 +264,7 @@ export const CLI_COMMANDS: CliCommand[] = [
   {
     name: "handoff send",
     description: `Make a one-time link for one value (same as handoff NAME). ${FACTS.handoffOnce} Needs a terminal`,
-    args: [{ name: "<name>", description: "Variable name. The value comes from the context, never from argv" }],
+    args: [{ name: "<name>", description: "Variable name. The value comes from the context, or from a hidden prompt in a folder without a project. Never from argv" }],
     options: [
       CLI_CONTEXT_OPTION,
       {
@@ -273,12 +273,17 @@ export const CLI_COMMANDS: CliCommand[] = [
         defaultValue: HANDOFF_DEFAULT_EXPIRY,
       },
       { flags: "--prompt", description: "Type the value in a hidden prompt instead of reading it from the context" },
+      {
+        flags: "--pin",
+        description: `Also lock the link with a new random ${HANDOFF_PIN_DIGITS}-digit PIN, printed once. Send the PIN another way. ${HANDOFF_PIN_MAX_ATTEMPTS} wrong PINs delete the value`,
+      },
     ],
     isDefault: true,
     examples: [
       "npx getmyenv handoff STRIPE_SECRET_KEY",
       "npx getmyenv handoff DATABASE_URL -c staging --expires 1h",
       "npx getmyenv handoff API_KEY --prompt",
+      "npx getmyenv handoff STRIPE_SECRET_KEY --pin",
     ],
   },
   {
@@ -333,10 +338,15 @@ export const CLI_COMMANDS: CliCommand[] = [
   },
   {
     name: "collect pull",
-    description: "Store the values sent through this folder's collect links in the context each link was made for. Never prints them",
+    description: "Store the values sent through this folder's collect links in the context each link was made for. Without a project, asks first: keep them in a project (no account needed), or show each once. Never writes a file",
     args: [],
-    options: [],
-    examples: ["npx getmyenv collect pull"],
+    options: [
+      {
+        flags: "-c, --context <slug>",
+        description: "Store them in this context instead, for example when a link's context became Read-only",
+      },
+    ],
+    examples: ["npx getmyenv collect pull", "npx getmyenv collect pull -c staging"],
   },
   {
     name: "grant",
