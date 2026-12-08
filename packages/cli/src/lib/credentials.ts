@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { getLocalDir, getProjectRoot, readJsonFile } from "./fs.js";
+import { getLocalDir, getProjectRoot, prepareLocalSecretFile, readJsonFile } from "./fs.js";
 import { apiUrlForDisk } from "./api-url.js";
 import { restrictToOwner } from "./private-file.js";
 
@@ -16,6 +16,21 @@ export function isTrackedByGit(file: string, cwd = process.cwd()): boolean {
     return res.status === 0;
   } catch {
     return false;
+  }
+}
+
+/**
+ * collect.json and grant.json hold private keys made on this machine. A copy
+ * committed to git was made by someone else, who also holds the keys: refuse it.
+ */
+export function assertLocalFileNotCommitted(file: string, name: string, cwd = process.cwd()): void {
+  if (fs.existsSync(file) && isTrackedByGit(file, cwd)) {
+    throw new Error(
+      [
+        `.getmyenv/${name} is committed to git. It holds private keys, so anyone with the repo has them, and this CLI does not use it.`,
+        `Remove it: git rm --cached .getmyenv/${name}`,
+      ].join("\n")
+    );
   }
 }
 
@@ -97,9 +112,8 @@ export function writeFolderToken(
     ...(diskApi ? { apiUrl: diskApi } : {}),
     addedAt: entry.addedAt ?? new Date().toISOString(),
   };
-  fs.writeFileSync(file, JSON.stringify(payload, null, 2) + "\n", {
-    mode: 0o600,
-  });
+  const stat = prepareLocalSecretFile(file);
+  fs.writeFileSync(file, JSON.stringify(payload, null, 2) + "\n", { mode: 0o600, flag: stat ? "w" : "wx" });
   restrictToOwner(file);
   return file;
 }

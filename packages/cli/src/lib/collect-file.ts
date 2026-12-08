@@ -3,6 +3,7 @@ import path from "node:path";
 import { COLLECT_ID_RE, isValidContextSlug, isValidVariableName } from "@getmyenv/shared";
 import { assertFileTarget, ensureGitignoreHasEnv, getLocalDir, readJsonFile } from "./fs.js";
 import { restrictToOwner } from "./private-file.js";
+import { assertLocalFileNotCommitted } from "./credentials.js";
 
 /**
  * `.getmyenv/collect.json`, gitignored: the private key of each open collect
@@ -56,6 +57,7 @@ function validEntry(e: unknown): e is CollectEntry {
 
 /** Every saved request by id. Throws COLLECT_FILE_INVALID on a broken file: never read as empty. */
 export function readCollectEntries(cwd = process.cwd()): Record<string, CollectEntry> {
+  assertLocalFileNotCommitted(collectFilePath(cwd), "collect.json", cwd);
   const raw = readJsonFile(collectFilePath(cwd), COLLECT_FILE_INVALID);
   if (raw === null) return {};
   if (!raw || typeof raw !== "object") throw new Error(COLLECT_FILE_INVALID);

@@ -38,16 +38,19 @@ function isAllSameChar(password: string): boolean {
   return password.split("").every((c) => c === first);
 }
 
+/** Shortest Vault password accepted. */
+export const VAULT_PASSWORD_MIN_LENGTH = 12;
+
 /** Structured checks for UI hints, plus one error string. */
 export function validateVaultPassword(password: string): VaultPasswordCheck {
-  const lengthOk = password.length >= 12;
+  const lengthOk = password.length >= VAULT_PASSWORD_MIN_LENGTH;
   const letterOk = /[a-zA-Z]/.test(password);
   const numberOk = /\d/.test(password);
   const notWeak = !WEAK_DENYLIST.has(password.toLowerCase()) && !isAllSameChar(password);
 
   let error: string | null = null;
   if (!lengthOk) {
-    error = "Use at least 12 characters.";
+    error = `Use at least ${VAULT_PASSWORD_MIN_LENGTH} characters.`;
   } else if (!letterOk || !numberOk) {
     error = "Include at least one letter and one number.";
   } else if (!notWeak) {

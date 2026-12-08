@@ -117,6 +117,17 @@ export function writeProjectMeta(meta: ProjectMeta, cwd = process.cwd()): void {
  * Check that `file` can be written as a plain file: not a symlink, not a
  * folder, and its folder exists. Returns its stats, or null when it is new.
  */
+/**
+ * Before writing a secret into .getmyenv: the folder exists and is a real
+ * folder, and the file is not a symlink. Returns the file's stat, or null.
+ */
+export function prepareLocalSecretFile(file: string): fs.Stats | null {
+  const dir = path.dirname(file);
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (fs.lstatSync(dir).isSymbolicLink()) throw new Error(`${dir} is a symlink. Refusing to write through it.`);
+  return assertFileTarget(file);
+}
+
 export function assertFileTarget(file: string): fs.Stats | null {
   const stat = fs.lstatSync(file, { throwIfNoEntry: false }) ?? null;
   if (stat?.isSymbolicLink()) throw new Error(`${file} is a symlink. Refusing to write through it.`);
@@ -379,11 +390,9 @@ export const CLAIM_FILE_INVALID =
 
 export function writeClaimFile(data: Omit<ClaimFile, "version">, cwd = process.cwd()): string {
   const file = claimFilePath(cwd);
-  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  const stat = prepareLocalSecretFile(file);
   const payload: ClaimFile = { version: 1, ...data };
-  fs.writeFileSync(file, JSON.stringify(payload, null, 2) + "\n", {
-    mode: 0o600,
-  });
+  fs.writeFileSync(file, JSON.stringify(payload, null, 2) + "\n", { mode: 0o600, flag: stat ? "w" : "wx" });
   restrictToOwner(file);
   return file;
 }

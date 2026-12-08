@@ -9,6 +9,7 @@ const TOKEN = "cfoat_test-token-value";
 /** A project with Wrangler installed at the root and a Worker in a subfolder. */
 function project(withWrangler = true): { root: string; worker: string } {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "gme-wlogin-"));
+  fs.mkdirSync(path.join(root, ".git"));
   if (withWrangler) {
     const bin = path.join(root, "node_modules", "wrangler", "bin");
     fs.mkdirSync(bin, { recursive: true });
@@ -32,6 +33,15 @@ describe("wrangler login for push cloudflare", () => {
     expect(findWranglerEntry(worker)).toBe(path.join(root, "node_modules", "wrangler", "bin", "wrangler.js"));
   });
 
+  it("never looks above the project root for Wrangler", () => {
+    const { root, worker } = project();
+    const inner = path.join(worker, "nested");
+    fs.mkdirSync(path.join(inner, ".git"), { recursive: true });
+    // nested is its own git project: the Wrangler in the outer root is not its own.
+    expect(findWranglerEntry(inner)).toBeNull();
+    expect(findWranglerEntry(worker)).toBe(path.join(root, "node_modules", "wrangler", "bin", "wrangler.js"));
+  });
+
   it("returns the OAuth token from wrangler auth token --json", async () => {
     const { worker } = project();
     const seen: string[][] = [];
@@ -42,7 +52,6 @@ describe("wrangler login for push cloudflare", () => {
 
   it("says to install Wrangler when the project has none", async () => {
     const { worker } = project(false);
-    if (findWranglerEntry(worker)) return; // a Wrangler above the temp dir; nothing to prove here
     await expect(wranglerLoginToken(worker, runner({ code: 0 }))).rejects.toThrow(/npm i -D wrangler/);
   });
 

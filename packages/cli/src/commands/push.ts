@@ -297,7 +297,16 @@ export async function pushCommand(providerArg: string, opts: PushOpts): Promise<
     }
   }
 
-  const question = `Push ${variables(plan.upserts.length)} to ${where}?`;
+  // The account a Worker lives in comes from the repo's Wrangler config: show it before writing.
+  const whereFull = dest.provider === "cloudflare" ? `${where} in Cloudflare account ${dest.ownerSlug}` : where;
+  if (!last) {
+    console.log(
+      pc.yellow(
+        `First push from ${ctx.slug} to ${whereFull}. The destination comes from this folder's config: check it is yours.`
+      )
+    );
+  }
+  const question = `Push ${variables(plan.upserts.length)} to ${whereFull}?`;
   if (plan.prune.length > 0) {
     console.log(pc.red(`Removes from ${where}: ${plan.prune.join(", ")}`));
   }

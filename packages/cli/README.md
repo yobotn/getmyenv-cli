@@ -62,7 +62,7 @@ my-app/
 ```
 
 <!-- cli:help -->
-Output of `npx getmyenv --help` (1.4.1):
+Output of `npx getmyenv --help` (1.4.2):
 
 ```text
 Usage: getmyenv [options] [command]

@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { parse as parseToml } from "smol-toml";
 import { CLOUDFLARE_ACCOUNT_ID_RE, CLOUDFLARE_TOP_LEVEL, WRANGLER_ENV_RE } from "@getmyenv/shared";
+import { projectSearchDirs } from "../lib/project-root.js";
 
 /**
  * The few fields of a Wrangler config that push needs. Wrangler stays the
@@ -123,7 +124,7 @@ function parseConfigText(file: string, text: string): RawConfig {
 
 /**
  * Find the Wrangler config the way Wrangler does: an explicit --config file,
- * or each of WRANGLER_CONFIG_FILES in turn, searched from cwd up to the root
+ * or each of WRANGLER_CONFIG_FILES in turn, searched from cwd up to the project root
  * before the next name is tried. A `.wrangler/deploy/config.json` redirect next to
  * that file (written by the Cloudflare Vite plugin's build) is followed.
  */
@@ -134,14 +135,11 @@ export function findWranglerConfig(opts: { config?: string; cwd?: string } = {})
     if (!fs.existsSync(file)) throw new Error(`No Wrangler config at ${opts.config}.`);
     return file;
   }
+  const dirs = projectSearchDirs(cwd);
   for (const name of WRANGLER_CONFIG_FILES) {
-    let dir = path.resolve(cwd);
-    for (;;) {
+    for (const dir of dirs) {
       const file = path.join(dir, name);
       if (fs.existsSync(file)) return readDeployRedirect(dir) ?? file;
-      const parent = path.dirname(dir);
-      if (parent === dir) break;
-      dir = parent;
     }
   }
   return null;

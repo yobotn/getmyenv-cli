@@ -3,6 +3,7 @@ import path from "node:path";
 import { AGENT_GRANT_ID_RE, isValidContextSlug, isValidVariableName } from "@getmyenv/shared";
 import { assertFileTarget, ensureGitignoreHasEnv, getLocalDir, readJsonFile } from "./fs.js";
 import { restrictToOwner } from "./private-file.js";
+import { assertLocalFileNotCommitted } from "./credentials.js";
 
 /**
  * `.getmyenv/grant.json`, gitignored: the key of each agent grant made in this
@@ -51,6 +52,7 @@ function validEntry(e: unknown): e is GrantEntry {
 
 /** Every saved grant by id. Throws GRANT_FILE_INVALID on a broken file: never read as empty. */
 export function readGrantEntries(cwd = process.cwd()): Record<string, GrantEntry> {
+  assertLocalFileNotCommitted(grantFilePath(cwd), "grant.json", cwd);
   const raw = readJsonFile(grantFilePath(cwd), GRANT_FILE_INVALID);
   if (raw === null) return {};
   if (!raw || typeof raw !== "object") throw new Error(GRANT_FILE_INVALID);

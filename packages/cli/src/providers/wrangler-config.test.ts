@@ -14,6 +14,8 @@ import {
 
 function tmp(files: Record<string, string>): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gme-wrangler-"));
+  // A project root: the config search stops at the git root, never above it.
+  fs.mkdirSync(path.join(dir, ".git"));
   for (const [rel, text] of Object.entries(files)) {
     fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
     fs.writeFileSync(path.join(dir, rel), text);

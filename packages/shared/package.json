@@ -1,6 +1,6 @@
 {
   "name": "@getmyenv/shared",
-  "version": "0.15.1",
+  "version": "0.15.2",
   "description": "Shared schemas and events for getmyenv",
   "type": "module",
   "main": "./dist/index.js",

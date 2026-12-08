@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { projectSearchDirs } from "./project-root.js";
 
 /**
  * `push cloudflare` without CLOUDFLARE_API_TOKEN borrows the user's own
@@ -21,16 +22,13 @@ export type RunWrangler = (
   cwd: string
 ) => Promise<{ code: number | null; stdout: string; stderr: string }>;
 
-/** The project's `node_modules/wrangler/bin/wrangler.js`, nearest first. */
+/** The project's `node_modules/wrangler/bin/wrangler.js`, nearest first, never above the project root. */
 export function findWranglerEntry(from: string): string | null {
-  let dir = path.resolve(from);
-  for (;;) {
+  for (const dir of projectSearchDirs(from)) {
     const entry = path.join(dir, "node_modules", "wrangler", "bin", "wrangler.js");
     if (fs.existsSync(entry)) return entry;
-    const parent = path.dirname(dir);
-    if (parent === dir) return null;
-    dir = parent;
   }
+  return null;
 }
 
 const runWrangler: RunWrangler = (entry, args, cwd) =>
