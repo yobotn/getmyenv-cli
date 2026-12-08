@@ -1,10 +1,10 @@
 # getmyenv
 
-<a href="https://getmyenv.com"><img src="https://raw.githubusercontent.com/yobotn/getmyenv-cli/main/.github/assets/readme-banner.gif" alt="getmyenv. Keep using environment variables. Stop managing them as files. npx getmyenv run -- npm run dev" width="900"></a>
+<a href="https://getmyenv.com"><img src="https://raw.githubusercontent.com/yobotn/getmyenv-cli/main/.github/assets/readme-banner.gif" alt="getmyenv. Hand off keys, not .env files. npx getmyenv run -- npm run dev" width="900"></a>
 
-Keep using environment variables. Stop managing them as files.
+Hand off keys, not .env files.
 
-[getmyenv](https://getmyenv.com) is an encrypted store for environment variables and secrets. Use it from the dashboard or with `npx getmyenv`. We store ciphertext only.
+[getmyenv](https://getmyenv.com) sends, collects and stores API keys and environment variables, encrypted on your device. Use it in the browser, with `npx getmyenv`, or from your coding agent over MCP. We store ciphertext only.
 
 ```bash
 cd your-project
@@ -62,12 +62,12 @@ my-app/
 ```
 
 <!-- cli:help -->
-Output of `npx getmyenv --help` (1.3.0):
+Output of `npx getmyenv --help` (1.4.0):
 
 ```text
 Usage: getmyenv [options] [command]
 
-Keep using environment variables. Stop managing them as files.
+Hand off keys, not .env files.
 
 Options:
   -V, --version               Print the version

@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { pcErr as pc } from "../lib/colors.js";
 import {
+  CLI_DESCRIPTION,
   DEFAULT_CONTEXT_SLUG,
   FACTS,
   TEMPLATE_FILE,
@@ -88,7 +89,7 @@ export async function startSetup(opts: {
   template?: PublicTemplate;
 }): Promise<void> {
   console.error(pc.bold("\ngetmyenv"));
-  console.error(pc.dim("Keep using environment variables. Stop managing them as files.\n"));
+  console.error(pc.dim(`${CLI_DESCRIPTION}\n`));
   if (opts.template) printTemplate(opts.template);
 
   const apiUrl = resolveApiUrl(opts.apiUrl);

@@ -19,3 +19,4 @@ export * from "./templates.js";
 export * from "./privacy.js";
 export * from "./ended-tokens.js";
 export * from "./secret-name.js";
+export * from "./collect-link.js";

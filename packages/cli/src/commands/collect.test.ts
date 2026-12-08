@@ -14,7 +14,7 @@ import {
   serializePayload,
   serializeSealedKey,
 } from "@getmyenv/crypto";
-import { COLLECT_PULL_DURATION, FACTS } from "@getmyenv/shared";
+import { COLLECT_PULL_DURATION, FACTS, collectPullLink } from "@getmyenv/shared";
 
 const SECRET = ["sk", "live", "collectTestValue123"].join("_");
 const request = vi.fn();
@@ -460,6 +460,51 @@ describe("collect in a folder without a project", () => {
     await collectPullCommand({});
     expect(upload).toHaveBeenCalledWith(expect.objectContaining({ pairs: { API_KEY: SECRET } }));
     expect(readCollectEntries()[ID]).toBeUndefined();
+  });
+
+  describe("with a pull link from the ask page", () => {
+    /** What /ask makes: a keypair in the browser, the public key in the ask link, the rest in the pull link. */
+    function askPage(origin = API) {
+      const { publicKey, privateKey } = generateKeypair();
+      const askLink = `${origin}/c/${ID}#${bytesToBase64Url(base64ToBytes(publicKey))}`;
+      const pullLink = collectPullLink({
+        origin,
+        id: ID,
+        pullSecret: PULL_SECRET,
+        privateKey: bytesToBase64Url(privateKey),
+        expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+        names: ["API_KEY"],
+      });
+      return { askLink, pullLink };
+    }
+
+    it("in a project folder: stores the values without asking or printing them, then clears the link", async () => {
+      session = "gme_folder";
+      const { askLink, pullLink } = askPage();
+      const sent = browserPayload(askLink, ID, { API_KEY: SECRET, NOT_ASKED: "x" });
+      request.mockImplementation(async (_m: string, p: string, body?: { pullSecret?: string }) => {
+        if (p === "/api/cli/collect") return { requests: [] };
+        if (p === `/api/collect/${ID}/pull` && body?.pullSecret === PULL_SECRET) return { state: "sent", ...sent };
+        if (p === `/api/collect/${ID}/done`) return { ok: true };
+        throw new Error(`unexpected ${p}`);
+      });
+      Object.defineProperty(process.stdin, "isTTY", { value: false, configurable: true });
+      await collectPullCommand({}, pullLink);
+      expect(upload).toHaveBeenCalledWith(expect.objectContaining({ pairs: { API_KEY: SECRET } }));
+      expect(request.mock.calls.map((c) => c[1])).toContain(`/api/collect/${ID}/done`);
+      expect(readCollectEntries()[ID]).toBeUndefined();
+      expect(out.join("\n")).not.toContain(SECRET);
+    });
+
+    it("refuses a cut link or one from another server, and saves nothing", async () => {
+      const { pullLink } = askPage();
+      await expect(collectPullCommand({}, pullLink.slice(0, -8))).rejects.toThrow("not a whole pull link");
+      await expect(collectPullCommand({}, askPage("https://evil.example").pullLink)).rejects.toThrow(
+        "this folder uses https://getmyenv.test"
+      );
+      expect(request).not.toHaveBeenCalled();
+      expect(fs.existsSync(collectFilePath())).toBe(false);
+    });
   });
 
   it("status lists this folder's links without starting setup", async () => {

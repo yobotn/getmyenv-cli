@@ -57,6 +57,12 @@ export const CLI_MCP_CLIENT_CONFIG = JSON.stringify({
   mcpServers: { getmyenv: { command: "npx", args: ["-y", "getmyenv", "mcp"] } },
 });
 
+/** One-line installs of the local MCP server, per coding agent. The homepage and docs show these. */
+export const CLI_MCP_INSTALL = {
+  claudeCode: "claude mcp add getmyenv -- npx -y getmyenv mcp",
+  codex: "codex mcp add getmyenv -- npx -y getmyenv mcp",
+} as const;
+
 /** The tools `npx getmyenv mcp` offers, in tools/list order. Docs list them from here. */
 export const CLI_MCP_TOOLS = [
   "status",
@@ -83,7 +89,7 @@ export const CLI_MCP_TOOL_SUMMARIES: Record<CliMcpTool, string> = {
   ask_human_for_values: "Tells the human which names are missing and the command to type them.",
 };
 
-export const CLI_DESCRIPTION ="Keep using environment variables. Stop managing them as files.";
+export const CLI_DESCRIPTION = "Hand off keys, not .env files.";
 
 /** On the root and on every command. */
 export const CLI_GLOBAL_OPTIONS: CliOption[] = [
@@ -338,15 +344,24 @@ export const CLI_COMMANDS: CliCommand[] = [
   },
   {
     name: "collect pull",
-    description: "Store the values sent through this folder's collect links in the context each link was made for. Without a project, asks first: keep them in a project (no account needed), or show each once. Never writes a file",
-    args: [],
+    description: "Store the values sent through this folder's collect links in the context each link was made for. With a pull link from the ask page, stores that link's values too. Without a project, asks first: keep them in a project (no account needed), or show each once. Never prints a value in a project, never writes a file",
+    args: [
+      {
+        name: "[pull link]",
+        description: "The private pull link from the ask page in a browser. Quote it. Without it, pulls the links made in this folder",
+      },
+    ],
     options: [
       {
         flags: "-c, --context <slug>",
         description: "Store them in this context instead, for example when a link's context became Read-only",
       },
     ],
-    examples: ["npx getmyenv collect pull", "npx getmyenv collect pull -c staging"],
+    examples: [
+      "npx getmyenv collect pull",
+      "npx getmyenv collect pull -c staging",
+      "npx getmyenv collect pull 'https://getmyenv.com/c/<id>/pull#<secret>'",
+    ],
   },
   {
     name: "grant",

@@ -1,8 +1,8 @@
 <div align="center">
 
-<a href="https://getmyenv.com"><img src=".github/assets/readme-banner.gif" alt="getmyenv. Keep using environment variables. Stop managing them as files. npx getmyenv run -- npm run dev" width="900"></a>
+<a href="https://getmyenv.com"><img src=".github/assets/readme-banner.gif" alt="getmyenv. Hand off keys, not .env files. npx getmyenv run -- npm run dev" width="900"></a>
 
-Encrypted environment variables for any app. No SDK, no code changes.<br>
+Send, ask for and store API keys, encrypted on your device. No SDK, no code changes.<br>
 Values are encrypted on your machine. The server stores ciphertext only.
 
 [![npm](https://img.shields.io/npm/v/getmyenv?color=7ae78d&label=npm)](https://www.npmjs.com/package/getmyenv)
@@ -10,7 +10,7 @@ Values are encrypted on your machine. The server stores ciphertext only.
 [![License: MIT](https://img.shields.io/badge/license-MIT-7ae78d)](LICENSE)
 [![Node](https://img.shields.io/badge/node-%3E%3D24-7ae78d)](https://nodejs.org)
 
-[Website](https://getmyenv.com) · [Docs](https://getmyenv.com/docs) · [Security model](https://getmyenv.com/docs/security) · [Changelog](https://getmyenv.com/changelog)
+[Website](https://getmyenv.com) · [Docs](https://getmyenv.com/docs) · [Security model](https://getmyenv.com/docs/security) · [Crypto spec](packages/crypto/SPEC.md) · [Changelog](https://getmyenv.com/changelog)
 
 </div>
 
@@ -88,7 +88,14 @@ flowchart LR
 - Each value is encrypted with AES-256-GCM under its context key, bound to its variable name.
 - We cannot recover your Vault password. Your recovery code lets you set a new one and keeps every value.
 
-All of this runs in [`packages/crypto`](packages/crypto), in this repository. Read it, run the tests, and compare it with what ships on npm. The full model, including what the service does and does not protect, is in [SECURITY.md](SECURITY.md) and at [getmyenv.com/docs/security](https://getmyenv.com/docs/security).
+All of this runs in [`packages/crypto`](packages/crypto), in this repository. Read it, run the tests, and compare it with what ships on npm.
+
+**[The cryptography spec](packages/crypto/SPEC.md)** lists every key, where it lives, every label bound into a ciphertext, and the honest limits. It covers the vault, one-time links, ask links, agent grants and server tokens. Fixed test vectors check it against the code on every build, and you can run them yourself:
+
+```bash
+pnpm install && pnpm --filter @getmyenv/crypto test
+```
+ The full model, including what the service does and does not protect, is in [SECURITY.md](SECURITY.md) and at [getmyenv.com/docs/security](https://getmyenv.com/docs/security).
 
 ## For AI agents
 

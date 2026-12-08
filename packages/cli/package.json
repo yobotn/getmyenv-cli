@@ -1,7 +1,7 @@
 {
   "name": "getmyenv",
-  "version": "1.3.0",
-  "description": "CLI for getmyenv, an encrypted store for environment variables and secrets. We store ciphertext only.",
+  "version": "1.4.0",
+  "description": "Hand off API keys and environment variables, encrypted on your device: one-time links, ask links, an MCP server for coding agents, and run. We store ciphertext only.",
   "type": "module",
   "bin": {
     "getmyenv": "./dist/bin.js"

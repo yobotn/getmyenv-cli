@@ -1,6 +1,6 @@
 {
   "name": "@getmyenv/crypto",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "description": "Encryption for getmyenv: Argon2id-wrapped X25519 keys, sealed per-context keys, AES-256-GCM values",
   "type": "module",
   "main": "./dist/index.js",

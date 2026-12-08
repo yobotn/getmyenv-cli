@@ -171,7 +171,7 @@ export function buildProgram(argv: string[]): Command {
   const collect = define(program, "collect", false);
   define(collect, "collect ask").action((names: string[], opts) => collectCommand(names, opts));
   define(collect, "collect status").action((opts) => collectStatusCommand(opts));
-  define(collect, "collect pull").action((opts) => collectPullCommand(opts));
+  define(collect, "collect pull").action((link: string | undefined, opts) => collectPullCommand(opts, link));
   const grant = define(program, "grant", false);
   define(grant, "grant create").action((names: string[], opts) => grantCommand(names, opts));
   define(grant, "grant status").action((opts) => grantStatusCommand(opts));

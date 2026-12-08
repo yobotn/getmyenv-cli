@@ -18,6 +18,7 @@ import {
   COLLECT_PULL_DURATION,
   COLLECT_PULL_MS,
   collectNoteSchema,
+  parseCollectPullLink,
   FACTS,
   isUnsafeEnvName,
   ownEnvNameError,
@@ -339,7 +340,8 @@ export function openCollected(
  * `collect pull`: store every value sent through this folder's links, in the
  * context each link was made for, or in `-c`. Never prints a value.
  */
-export async function collectPullCommand(opts: CollectPullOpts): Promise<void> {
+export async function collectPullCommand(opts: CollectPullOpts, pullLink?: string): Promise<void> {
+  if (pullLink !== undefined) addPullLink(pullLink, opts);
   if (!getSessionToken()) {
     await pullWithoutProject(opts);
     return;
@@ -440,6 +442,38 @@ export async function collectPullCommand(opts: CollectPullOpts): Promise<void> {
   }
   if (waiting > 0) console.log(pc.dim(`${plural(waiting, "link")} still waiting for values. Check: npx getmyenv collect status`));
   if (failed > 0) process.exitCode = 1;
+}
+
+/**
+ * A pull link from the ask page: keep its key in .getmyenv/collect.json like a
+ * link made here without a project, so the usual pull stores it. The link is
+ * checked before anything is saved, and only goes to the server it names when
+ * that is this folder's server.
+ */
+function addPullLink(raw: string, opts: CollectPullOpts): void {
+  const link = parseCollectPullLink(raw);
+  if (!link) {
+    throw new Error(
+      "That is not a whole pull link. Copy it again from the ask page, including everything after #, and put it in quotes."
+    );
+  }
+  const ownOrigin = new URL(resolveApiUrl(opts.apiUrl)).origin;
+  if (link.origin !== ownOrigin) {
+    throw new Error(`This pull link is from ${link.origin}, but this folder uses ${ownOrigin}. Open the link in a browser instead.`);
+  }
+  if (new Date(link.expiresAt).getTime() + COLLECT_PULL_MS < Date.now()) {
+    throw new Error(`This pull link is too old: values wait at most ${COLLECT_PULL_DURATION} after the link ends.`);
+  }
+  saveCollectEntry(link.id, {
+    privateKey: link.privateKey,
+    apiOrigin: link.origin,
+    projectId: "",
+    context: "",
+    pullSecret: link.pullSecret,
+    names: link.names,
+    expiresAt: link.expiresAt,
+    createdAt: new Date().toISOString(),
+  });
 }
 
 type Received = { id: string; entry: CollectEntry; values: Record<string, string> };

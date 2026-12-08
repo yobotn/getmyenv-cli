@@ -13,7 +13,7 @@ You can also use GitHub's private vulnerability reporting on this repository (Se
 - Each value is encrypted with AES-256-GCM under its context key, bound to its variable name.
 - The server stores ciphertext and encrypted keys only. It never stores your Vault password or readable values.
 
-The code for this is in [`packages/crypto`](packages/crypto). How the CLI stores keys and tokens on your machine, and what the service does, is described at [getmyenv.com/docs/security](https://getmyenv.com/docs/security).
+The code for this is in [`packages/crypto`](packages/crypto), and every key, label and parameter is in [its spec](packages/crypto/SPEC.md), with test vectors. How the CLI stores keys and tokens on your machine, and what the service does, is described at [getmyenv.com/docs/security](https://getmyenv.com/docs/security).
 
 ## Supported versions
 
