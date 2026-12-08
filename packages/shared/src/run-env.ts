@@ -95,6 +95,37 @@ export const UNSAFE_ENV_NAMES: readonly string[] = [
   "ALL_PROXY",
   "NO_PROXY",
   "FTP_PROXY",
+  // Shells: trace prompts and options that run commands.
+  "SHELLOPTS",
+  "BASHOPTS",
+  "PS4",
+  "ZDOTDIR",
+  "IFS",
+  // Build tools that start a compiler or wrapper named in the environment.
+  "CC",
+  "CXX",
+  "CPP",
+  "AR",
+  "LD",
+  "MAKEFLAGS",
+  "MFLAGS",
+  "GOFLAGS",
+  "GOTOOLCHAIN",
+  "GOPROXY",
+  "RUSTC",
+  "RUSTC_WRAPPER",
+  "RUSTC_WORKSPACE_WRAPPER",
+  "RUSTFLAGS",
+  "RUSTDOCFLAGS",
+  "DOTNET_STARTUP_HOOKS",
+  "CORECLR_ENABLE_PROFILING",
+  "CORECLR_PROFILER",
+  "CORECLR_PROFILER_PATH",
+  "PHPRC",
+  "PHP_INI_SCAN_DIR",
+  "LUA_INIT",
+  "R_PROFILE",
+  "R_PROFILE_USER",
 ];
 /** Matched without case: npm reads npm_config_* in any case, and Windows ignores case. */
 export const UNSAFE_ENV_PREFIXES: readonly string[] = [
@@ -106,14 +137,22 @@ export const UNSAFE_ENV_PREFIXES: readonly string[] = [
   "PYTHON",
   "PERL",
   "RUBY",
+  "COMPLUS_",
 ];
 /** Common app names under an unsafe prefix that start nothing. */
 export const SAFE_ENV_NAMES: readonly string[] = ["NODE_ENV", "PYTHONUNBUFFERED", "PYTHONDONTWRITEBYTECODE"];
 
+/** Cargo settings that pick a program to run. CARGO_REGISTRY_TOKEN and other cargo settings stay allowed. */
+const UNSAFE_CARGO = /^CARGO_(TARGET_.+_(RUNNER|LINKER)|BUILD_RUSTC(_WRAPPER|_WORKSPACE_WRAPPER)?|BUILD_RUSTDOC|HOST_.*LINKER)$/;
+
 export function isUnsafeEnvName(name: string): boolean {
   const upper = name.toUpperCase();
   if (SAFE_ENV_NAMES.includes(upper)) return false;
-  return UNSAFE_ENV_NAMES.includes(upper) || UNSAFE_ENV_PREFIXES.some((p) => upper.startsWith(p));
+  return (
+    UNSAFE_ENV_NAMES.includes(upper) ||
+    UNSAFE_ENV_PREFIXES.some((p) => upper.startsWith(p)) ||
+    UNSAFE_CARGO.test(upper)
+  );
 }
 
 /** Why `run` refuses: names from the context that change how programs start. Null when none. */

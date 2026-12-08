@@ -467,7 +467,8 @@ export type CliEnvVar = { name: string; description: string };
 export const CLI_ENV_VARS: CliEnvVar[] = [
   {
     name: "GETMYENV_TOKEN",
-    description: "Token for CI and servers (instead of .getmyenv/token.json). A server token holds its context key.",
+    description:
+      "Token for CI and servers (instead of .getmyenv/token.json). A server token holds its context key. The API URL then comes from GETMYENV_API_URL, never token.json.",
   },
   { name: "GETMYENV_API_URL", description: "API base URL (https, or http://localhost)" },
   { name: "GETMYENV_CONFIG_DIR", description: "Machine identity and cache dir (default ~/.config/getmyenv)" },

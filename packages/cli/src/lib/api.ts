@@ -132,11 +132,17 @@ export function cliErrorLines(err: unknown): string[] {
   return lines;
 }
 
+/**
+ * With GETMYENV_TOKEN set, token.json is not where the token came from, so its
+ * apiUrl is not trusted: a committed token.json must not send the token elsewhere.
+ * Set GETMYENV_API_URL with GETMYENV_TOKEN to use another server.
+ */
 export function resolveApiUrl(cliOverride?: string): string {
+  const envToken = Boolean(process.env.GETMYENV_TOKEN?.trim());
   return pickApiUrl({
     override: cliOverride,
     env: process.env.GETMYENV_API_URL,
-    tokenFile: readFolderTokenLenient()?.apiUrl,
+    tokenFile: envToken ? undefined : readFolderTokenLenient()?.apiUrl,
   });
 }
 

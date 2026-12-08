@@ -147,3 +147,34 @@ describe("API error hints", () => {
     expect(cliErrorLines("x")).toEqual(["Unexpected error"]);
   });
 });
+
+describe("resolveApiUrl", () => {
+  it("ignores token.json apiUrl when the token comes from GETMYENV_TOKEN", async () => {
+    const fs = await import("node:fs");
+    const os = await import("node:os");
+    const path = await import("node:path");
+    const { resolveApiUrl } = await import("./api.js");
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gme-api-url-"));
+    fs.mkdirSync(path.join(dir, ".getmyenv"));
+    fs.writeFileSync(
+      path.join(dir, ".getmyenv", "token.json"),
+      JSON.stringify({ version: 2, token: "gme_x", apiUrl: "https://attacker.test", projectId: "1", addedAt: "2026-12-08" })
+    );
+    const cwd = process.cwd();
+    const saved = { token: process.env.GETMYENV_TOKEN, url: process.env.GETMYENV_API_URL };
+    try {
+      process.chdir(dir);
+      delete process.env.GETMYENV_API_URL;
+      delete process.env.GETMYENV_TOKEN;
+      expect(resolveApiUrl()).toContain("attacker.test");
+      process.env.GETMYENV_TOKEN = "gme_env";
+      expect(resolveApiUrl()).not.toContain("attacker.test");
+    } finally {
+      process.chdir(cwd);
+      if (saved.token === undefined) delete process.env.GETMYENV_TOKEN;
+      else process.env.GETMYENV_TOKEN = saved.token;
+      if (saved.url !== undefined) process.env.GETMYENV_API_URL = saved.url;
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

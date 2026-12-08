@@ -311,6 +311,18 @@ describe("unsafe env names", () => {
       "https_proxy",
       "ALL_PROXY",
       "no_proxy",
+      "SHELLOPTS",
+      "PS4",
+      "GOFLAGS",
+      "CC",
+      "CXX",
+      "MAKEFLAGS",
+      "RUSTC_WRAPPER",
+      "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER",
+      "cargo_build_rustc",
+      "CARGO_BUILD_RUSTC_WRAPPER",
+      "DOTNET_STARTUP_HOOKS",
+      "COMPlus_EnableDiagnostics",
     ]) {
       expect(isUnsafeEnvName(name), name).toBe(true);
     }
@@ -328,6 +340,12 @@ describe("unsafe env names", () => {
       "NPM_TOKEN",
       "NEXT_PUBLIC_API_URL",
       "STRIPE_KEY",
+      "GOOGLE_API_KEY",
+      "CCV_TOKEN",
+      "ARGON_SALT",
+      "LDAP_URL",
+      "CARGO_REGISTRY_TOKEN",
+      "CARGO_REGISTRIES_MY_REGISTRY_TOKEN",
     ]) {
       expect(isUnsafeEnvName(name), name).toBe(false);
     }

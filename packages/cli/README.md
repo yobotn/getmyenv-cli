@@ -62,7 +62,7 @@ my-app/
 ```
 
 <!-- cli:help -->
-Output of `npx getmyenv --help` (1.4.0):
+Output of `npx getmyenv --help` (1.4.1):
 
 ```text
 Usage: getmyenv [options] [command]
@@ -120,7 +120,7 @@ Commands:
   help [command]              Show help for a command (same as <command> --help)
 
 Environment:
-  GETMYENV_TOKEN          Token for CI and servers (instead of .getmyenv/token.json). A server token holds its context key.
+  GETMYENV_TOKEN          Token for CI and servers (instead of .getmyenv/token.json). A server token holds its context key. The API URL then comes from GETMYENV_API_URL, never token.json.
   GETMYENV_API_URL        API base URL (https, or http://localhost)
   GETMYENV_CONFIG_DIR     Machine identity and cache dir (default ~/.config/getmyenv)
   GETMYENV_SKIP_UPDATE    Set to 1 to skip the update notice
