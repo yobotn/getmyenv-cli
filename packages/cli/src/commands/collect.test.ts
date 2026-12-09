@@ -339,13 +339,17 @@ describe("collect pull", () => {
 describe("collect in a folder without a project", () => {
   const PULL_SECRET = "s".repeat(43);
   let ttyBefore: boolean | undefined;
+  let stdoutTtyBefore: boolean | undefined;
   beforeEach(() => {
     session = undefined;
     ttyBefore = process.stdin.isTTY;
+    stdoutTtyBefore = process.stdout.isTTY;
     Object.defineProperty(process.stdin, "isTTY", { value: true, configurable: true });
+    Object.defineProperty(process.stdout, "isTTY", { value: true, configurable: true });
   });
   afterEach(() => {
     Object.defineProperty(process.stdin, "isTTY", { value: ttyBefore, configurable: true });
+    Object.defineProperty(process.stdout, "isTTY", { value: stdoutTtyBefore, configurable: true });
   });
 
   /** Make a link without a project. Returns it, as printed. */
@@ -414,6 +418,17 @@ describe("collect in a folder without a project", () => {
     expect(upload).not.toHaveBeenCalled();
     expect(out).toContain(`API_KEY=${SECRET}`);
     expect(readCollectEntries()[ID]).toBeUndefined();
+  });
+
+  it("pull, no then show, with output to a pipe: refuses to print, clears nothing, the values keep waiting", async () => {
+    const link = await makeLink();
+    serverSent(link);
+    answers.push("n", "y");
+    Object.defineProperty(process.stdout, "isTTY", { value: false, configurable: true });
+    await expect(collectPullCommand({})).rejects.toThrow("shows values only in a terminal");
+    expect(out.join("\n")).not.toContain(SECRET);
+    expect(request.mock.calls.map((c) => c[1])).not.toContain(`/api/collect/${ID}/done`);
+    expect(readCollectEntries()[ID]).toBeDefined();
   });
 
   it("pull, no and no: nothing shown or cleared, the values keep waiting", async () => {
@@ -494,6 +509,14 @@ describe("collect in a folder without a project", () => {
       expect(request.mock.calls.map((c) => c[1])).toContain(`/api/collect/${ID}/done`);
       expect(readCollectEntries()[ID]).toBeUndefined();
       expect(out.join("\n")).not.toContain(SECRET);
+    });
+
+    it("without a project and a terminal: refuses, keeps the link for a later pull, and says so", async () => {
+      const { pullLink } = askPage();
+      Object.defineProperty(process.stdin, "isTTY", { value: false, configurable: true });
+      await expect(collectPullCommand({}, pullLink)).rejects.toThrow("The pull link is saved in .getmyenv/collect.json");
+      expect(readCollectEntries()[ID]).toBeDefined();
+      expect(request).not.toHaveBeenCalled();
     });
 
     it("refuses a cut link or one from another server, and saves nothing", async () => {

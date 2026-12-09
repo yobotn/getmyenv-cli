@@ -62,7 +62,7 @@ my-app/
 ```
 
 <!-- cli:help -->
-Output of `npx getmyenv --help` (1.5.0):
+Output of `npx getmyenv --help` (1.5.1):
 
 ```text
 Usage: getmyenv [options] [command]
@@ -193,7 +193,9 @@ No MCP tool puts a secret value in the agent's context. No tool reads, returns o
 
 When the folder is not linked or the token ended, a tool returns an error with the same next steps as the CLI. The server never prompts.
 
-There is no tool for `handoff` or `receive`. `handoff` needs a terminal, so an AI agent with a shell cannot make a link and read the value back.
+There is no tool for `handoff` or `receive`. `handoff` needs a terminal, so an AI agent that runs commands without one cannot make a link. `receive` and `collect pull` store values and never print them. These checks stop mistakes. They are not a security boundary: an agent that controls a terminal, or reads files in the folder, is trusted like you.
+
+A handoff link or a pull link is the secret until it is used. Pasted into an AI chat, it goes to your AI provider. Run `receive` or `collect pull` yourself, or have the agent run it at once: a used link opens nothing.
 
 There is no tool for `grant` either. When `run` needs the Vault password and the agent has no terminal, the agent asks the human to run `npx getmyenv grant NAME... -c <context> --for 30m` in their own terminal. Then the agent's `npx getmyenv run -- <command>` gets only those names until the grant ends. `status` shows an active grant made in the folder.
 

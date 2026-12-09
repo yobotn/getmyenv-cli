@@ -343,7 +343,7 @@ export function openCollected(
 export async function collectPullCommand(opts: CollectPullOpts, pullLink?: string): Promise<void> {
   if (pullLink !== undefined) addPullLink(pullLink, opts);
   if (!getSessionToken()) {
-    await pullWithoutProject(opts);
+    await pullWithoutProject(opts, pullLink !== undefined);
     return;
   }
   const linked = await ensureTokenAndLink({ apiUrl: opts.apiUrl });
@@ -545,7 +545,7 @@ async function keepInProject(linked: Linked, items: Received[], context?: string
  * so this is the moment to choose: keep them encrypted in a project (no
  * account needed), or see each one once. Never a .env file.
  */
-async function pullWithoutProject(opts: CollectPullOpts): Promise<void> {
+async function pullWithoutProject(opts: CollectPullOpts, savedPullLink = false): Promise<void> {
   refuseUnderAgentGrant("collect pull");
   if (opts.context) {
     throw new Error("This folder has no getmyenv project, so there is no context yet. Drop -c: collect pull asks where to keep the values.");
@@ -558,7 +558,9 @@ async function pullWithoutProject(opts: CollectPullOpts): Promise<void> {
   }
   if (!process.stdin.isTTY) {
     throw new Error(
-      "collect pull needs a terminal in a folder without a project: it asks where to keep the values. Ask the human to run it in a terminal."
+      `collect pull needs a terminal in a folder without a project: it asks where to keep the values. ${
+        savedPullLink ? "The pull link is saved in .getmyenv/collect.json, which is gitignored. " : ""
+      }Ask the human to run npx getmyenv collect pull in a terminal, in this folder.`
     );
   }
   const { received, waiting } = await fetchWithoutProject(apiUrl);
@@ -577,6 +579,12 @@ async function pullWithoutProject(opts: CollectPullOpts): Promise<void> {
     if (stored.length > 0) syncFromLinked(linked, { added: stored.filter((n) => !linked.who.keys.some((k) => k.name === n)) });
     console.error(pcErr.dim("Run your app with them: npx getmyenv run -- <your command>"));
     return;
+  }
+  // Showing them once must reach a person, never a pipe or a file an agent can read.
+  if (!process.stdout.isTTY) {
+    throw new Error(
+      `collect pull shows values only in a terminal, and its output goes to a pipe or a file. Nothing was shown or stored. The values wait up to ${COLLECT_PULL_DURATION}: run collect pull again without redirecting it.`
+    );
   }
   const show = (await readLine("Show each value once here instead? [y/N] ")).trim().toLowerCase();
   if (show !== "y" && show !== "yes") {

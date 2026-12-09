@@ -187,19 +187,25 @@ export const FACTS = {
   handoffOnce: "The link works once. Anyone who has it can open it once, until it expires.",
   handoffNoProject: `In a folder without a getmyenv project, handoff asks for the value in a hidden prompt and makes the link anyway. No account, no setup. These links work for at most ${HANDOFF_NO_PROJECT_MAX_DURATION}, and handoff status cannot list them.`,
   handoffServer:
-    "The value is encrypted on your machine with a new random key. The key is only in the part of the link after #, which browsers never send to a server. getmyenv stores the ciphertext, deletes it when the link is opened or within minutes after it expires, and never sees the key. Until it is opened, the link is the secret.",
+    "The value is encrypted on your machine with a new random key. The key is only in the part of the link after #, which browsers never send to a server. getmyenv stores the ciphertext, deletes it when the link is opened (Reveal in the browser, or receive) or within minutes after it expires, and never sees the key. A chat or mail preview, or a plain fetch of the link, does not open it. Until it is opened, the link is the secret.",
   handoffPageCode:
     "The page that opens the link runs JavaScript from getmyenv's server, the same trust as the dashboard. To skip the browser, store the value with npx getmyenv receive.",
   handoffPin: `A link can also have a ${HANDOFF_PIN_DIGITS}-digit PIN. Send the PIN another way, for example by phone. The value is encrypted with the key in the link and the PIN together, and the server keeps the ciphertext until the PIN is right. After ${HANDOFF_PIN_MAX_ATTEMPTS} wrong PINs it deletes the ciphertext.`,
   handoffSendPage:
     "The send page runs JavaScript from getmyenv's server, the same trust as the dashboard. It encrypts the value in your browser and sends only the ciphertext. To skip the browser, use npx getmyenv handoff in a terminal.",
   handoffAgents:
-    "handoff needs a terminal, so an AI agent with a shell cannot make a link and read the value back. The MCP server has no tool for handoff or receive.",
+    "handoff needs a terminal, so an AI agent that runs commands without one cannot make a link. receive and collect pull store values and never print them. The MCP server has no tool for handoff or receive. These checks stop mistakes. They are not a security boundary: an agent that controls a terminal, or reads files in the folder, is trusted like you.",
+  linkInChat:
+    "A handoff link or a pull link is the secret until it is used: the key is after the #. Pasted into an AI chat, it goes to your AI provider, like a value. Run receive or collect pull yourself. If you give the link to an agent, it should run the command at once, because a used link opens nothing. Agents that need values use request_values or collect instead.",
+  collectPullOutput:
+    "collect pull prints names and status only: which names it set in which context, which were not sent, and how many links still wait. It exits with code 1 when a link fails. Then the app gets the values with npx getmyenv run -- <command>.",
+  collectAgent:
+    `An agent can ask for values itself. In the project folder it runs npx getmyenv collect NAME..., you send the link, and once the values arrive it runs npx getmyenv collect pull, which stores them without printing them. pull needs a project the agent can unlock: a guest project, or an account project you unlocked in a terminal on this machine in the last ${VAULT_UNLOCK_DURATION}, with no agent grant active. Otherwise, and in a folder without a project, you run collect pull in a terminal. The private key waits in .getmyenv/collect.json until pull, so this keeps values out of the chat, not away from an agent that reads files.`,
   collectOnce: "The link takes values once, until it expires. Opening the page does not use it up. Only sending does.",
   collectServer: `The link holds a new public key after #, which browsers never send to a server. The page encrypts each value in the browser to that key. getmyenv stores ciphertext it cannot open, and deletes it after collect pull, or ${COLLECT_PULL_DURATION} after it was sent.`,
   collectLocalKey:
     "The private key that opens the values stays on this machine, in .getmyenv/collect.json, which is gitignored. Run collect pull in the same folder. collect pull deletes the key once the values are stored.",
-  collectNoProject: `In a folder without a getmyenv project, collect makes the link anyway. No account, no setup. The link works for at most ${HANDOFF_NO_PROJECT_MAX_DURATION}. When the values arrive, collect pull offers to keep them encrypted in a project, with no account needed, or shows each one once in the terminal.`,
+  collectNoProject: `In a folder without a getmyenv project, collect makes the link anyway. No account, no setup. The link works for at most ${HANDOFF_NO_PROJECT_MAX_DURATION}. When the values arrive, collect pull offers to keep them encrypted in a project, with no account needed, or shows each one once in the terminal. It never shows them into a pipe or a file.`,
   collectPageCode:
     "The page runs JavaScript from getmyenv's server, the same trust as the dashboard. It keeps nothing after it sends the values.",
   agentGrant:
