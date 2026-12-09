@@ -119,7 +119,7 @@ async function finishClaim(owned: ApiClient, claim: ClaimFile): Promise<void> {
  * The owner's Vault password opens their private key, and its public key must be
  * the one the server sent. Otherwise a changed server row would get the keys.
  */
-async function assertOwnerPublicKey(vault: VaultInfo): Promise<void> {
+export async function assertOwnerPublicKey(vault: VaultInfo): Promise<void> {
   if (!vault.wrappedPrivateKey) throw new Error("This account has no Vault password yet. Run claim again.");
   for (let attempt = 1; ; attempt++) {
     const password = await promptHidden("Your Vault password (hidden), to check your key: ");

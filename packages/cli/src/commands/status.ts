@@ -46,8 +46,22 @@ export async function statusCommand(opts: { apiUrl?: string } = {}): Promise<voi
     const name = c.name.toLowerCase() === c.slug ? "" : pc.dim(`  ${c.name}`);
     console.log(`  ${marker} ${c.slug.padEnd(width)}  ${set}/${total} set${lock}${name}`);
   }
+  const rotate = who.rotationNeeded ?? [];
+  if (rotate.length > 0) {
+    console.log("");
+    console.log(pc.yellow(rotationNotice(rotate, apiUrl, who.project.id)));
+  }
   console.log("");
   console.log("Run your app:");
   console.log(pc.cyan(`  ${runLine(current)}`));
   console.log("");
+}
+
+/** Someone who held these keys left. Rotation needs the owner's unlocked vault, so it happens in the browser. */
+export function rotationNotice(slugs: string[], apiUrl: string, projectId: string): string {
+  return [
+    `Rotate the key for ${slugs.join(", ")}: someone who had it no longer has access.`,
+    `Open ${apiUrl}/projects/${projectId}/settings?tab=members and choose Rotate keys.`,
+    "They may have seen the values, so also change the real keys at each provider.",
+  ].join("\n");
 }

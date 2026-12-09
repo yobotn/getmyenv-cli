@@ -103,6 +103,8 @@ export type WhoamiResponse = {
   guestExpiresAt: string | null;
   contexts: ContextInfo[];
   keys: Array<{ name: string; status: Record<string, ValueStatus> }>;
+  /** Owner only: contexts whose key someone who left still holds. Older servers leave it out. */
+  rotationNeeded?: string[];
 };
 
 export class ApiError extends Error {

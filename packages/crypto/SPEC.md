@@ -114,6 +114,7 @@ Honest limits of this design:
 
 - Names are not encrypted: projects, contexts, variable names and times are visible to the server.
 - The dashboard and the `/send` and `/ask` pages run JavaScript served by getmyenv. A compromised server could serve code that leaks what you type. The CLI does not have this exposure, since its code is on your machine.
+- Your own public key is checked against your private key, in the CLI and the dashboard, so a changed server record cannot redirect your keys. A member's public key still comes from the server: before you share keys with a member, compare the key fingerprint in Members with the one they see under their own Members tab.
 - The app that `run` starts gets readable values, and so does anything that can read that process, including an AI agent with a shell on the same machine.
 - A one-time link is a bearer secret until it is opened. Anyone who has the full link first can open it. The PIN exists for that case.
 - No independent audit yet. This spec, the test vectors and the open source code are the evidence.
