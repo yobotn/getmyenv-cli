@@ -19,6 +19,14 @@ export const PRIVACY_DATA = {
     { text: "Session tokens.", fields: [] },
     { text: "The email each login code is sent to.", fields: ["EmailOtp.email"] },
     { text: "Emails you invite to a project.", fields: ["ProjectInvite.email"] },
+    {
+      text: "A copy of each email we send you: address, subject, text and delivery status. Login codes and links are removed from the copy.",
+      fields: ["EmailLog.fromEmail", "EmailLog.toEmail"],
+    },
+    {
+      text: "Emails you send to a getmyenv address: sender, subject and text. Attachments are not kept.",
+      fields: ["InboundEmail.fromEmail", "InboundEmail.toEmail"],
+    },
   ],
   network: [
     {
@@ -65,8 +73,8 @@ export const PRIVACY_DATA = {
 export const LEGAL_PAGES = {
   privacy: {
     path: "apps/web/src/app/privacy/page.tsx",
-    updated: "2026-12-08",
-    hash: "c55d3e8c132972b0",
+    updated: "2026-12-09",
+    hash: "e1cdf5d72cd2cab9",
   },
   terms: {
     path: "apps/web/src/app/terms/page.tsx",
