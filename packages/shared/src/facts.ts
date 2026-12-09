@@ -17,6 +17,7 @@ import {
   OAUTH_FLOW_TTL_MS,
   OTP_TTL_MS,
   REMEMBER_BROWSER_DAYS,
+  SECURITY_EMAIL,
   SESSION_IDLE_DAYS,
   SESSION_MAX_DAYS,
   SUPER_ADMIN_TOKEN_TTL_MS,
@@ -213,6 +214,8 @@ export const FACTS = {
     "grant needs a terminal, so an agent cannot grant itself. It needs a signed-in account: a guest project's key is in .getmyenv/claim.json, which an agent in the folder can read. Read-only contexts and server tokens cannot use grants.",
   agentGrantGuard:
     "While a grant is active, run without a terminal keeps values hidden in the output and refuses --no-mask, and export, push and handoff refuse. This guards against mistakes. It is not a security boundary.",
+  pinCli: `On servers and in CI, pin the version, like npx getmyenv@<version>, so a start never runs a release you have not tried. To start without the npm registry too, add getmyenv to dependencies and run the installed copy.`,
+  vaultKeyMismatch: `The public key getmyenv sent does not match your private key, so nothing was sealed to it. Do not set values. Write to ${SECURITY_EMAIL}.`,
   vaultUnlock: `Unlocked context keys stay in the OS keychain for ${VAULT_UNLOCK_DURATION}, or until npx getmyenv lock.`,
   accessGrant: `Approval gives a machine a one-time grant for ${ACCESS_GRANT_DURATION}.`,
   accessRequest: `A machine's request waits up to ${ACCESS_REQUEST_DURATION} for approval.`,

@@ -307,8 +307,8 @@ export const CLI_COMMANDS: CliCommand[] = [
       { flags: "--as <name>", description: "Store it under another name (default: the name it was sent with)" },
     ],
     examples: [
-      "npx getmyenv receive 'https://getmyenv.com/h/<id>#<key>'",
-      "npx getmyenv receive '<link>' --as STRIPE_KEY -c staging",
+      'npx getmyenv receive "https://getmyenv.com/h/<id>#<key>"',
+      'npx getmyenv receive "<link>" --as STRIPE_KEY -c staging',
     ],
   },
   {
@@ -360,7 +360,7 @@ export const CLI_COMMANDS: CliCommand[] = [
     examples: [
       "npx getmyenv collect pull",
       "npx getmyenv collect pull -c staging",
-      "npx getmyenv collect pull 'https://getmyenv.com/c/<id>/pull#<secret>'",
+      'npx getmyenv collect pull "https://getmyenv.com/c/<id>/pull#<secret>"',
     ],
   },
   {

@@ -33,6 +33,7 @@ AES-GCM additional data:
 | The account private key, wrapped with the recovery code | `getmyenv:v2:recoverykey` |
 | A context key sealed to a reader | `getmyenv:v2:ctxkey:<CONTEXT_ID>:<RECIPIENT_PUBLIC_KEY>` |
 | An ask link's value key sealed to the asker | `getmyenv:v2:collect:<REQUEST_ID>:<RECIPIENT_PUBLIC_KEY>` |
+| A random challenge sealed to a key holder, to prove they hold the private key | `getmyenv:v2:keyproof:<RECIPIENT_PUBLIC_KEY>` |
 
 HKDF-SHA256 info strings:
 

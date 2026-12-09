@@ -36,6 +36,7 @@ export const CRYPTO_SPEC = {
     recoveryWrap: "getmyenv:v2:recoverykey",
     contextSeal: "getmyenv:v2:ctxkey:<CONTEXT_ID>:<RECIPIENT_PUBLIC_KEY>",
     collectSeal: "getmyenv:v2:collect:<REQUEST_ID>:<RECIPIENT_PUBLIC_KEY>",
+    keyProofSeal: "getmyenv:v2:keyproof:<RECIPIENT_PUBLIC_KEY>",
   },
   /** HKDF-SHA256 info strings. */
   hkdfInfo: {

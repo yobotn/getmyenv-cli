@@ -231,3 +231,20 @@ describe("collect seal", () => {
     expect(() => sealCollectKey(getRandomBytes(32), "AAAA", "req-1")).toThrow("Invalid key length");
   });
 });
+
+describe("key proof seal", () => {
+  it("opens only with the holder's private key, and never as or from a context key seal", async () => {
+    const { generateKeypair, sealKeyProof, openKeyProof, sealContextKey, openSealedKey } = await import("./envelope.js");
+    const holder = generateKeypair();
+    const other = generateKeypair();
+    const challenge = new Uint8Array(32).fill(5);
+
+    const sealed = sealKeyProof(challenge, holder.publicKey);
+    expect(Array.from(openKeyProof(sealed, holder.privateKey))).toEqual(Array.from(challenge));
+    expect(() => openKeyProof(sealed, other.privateKey)).toThrow();
+    // A proof is not a context key, and a context key share is not a proof.
+    expect(() => openSealedKey(sealed, holder.privateKey, 1)).toThrow();
+    const share = sealContextKey(new Uint8Array(32).fill(6), holder.publicKey, 1);
+    expect(() => openKeyProof(share, holder.privateKey)).toThrow();
+  });
+});

@@ -2,7 +2,16 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createUserKeys, generateContextKey, sealContextKey } from "@getmyenv/crypto";
+import {
+  base64ToBytes,
+  createUserKeys,
+  generateContextKey,
+  generateKeypair,
+  openSealedKey,
+  sealContextKey,
+  sealKeyProof,
+  unwrapPrivateKey,
+} from "@getmyenv/crypto";
 import type { Linked } from "./bootstrap.js";
 import {
   keychainAccount,
@@ -18,7 +27,7 @@ const resolveVaultPassword = vi.fn(async (..._args: unknown[]): Promise<string> 
 });
 vi.mock("./guest-key.js", () => ({ resolveVaultPassword }));
 
-const { VaultUnlockFailed, contextKey, forgetUnlockedKeys, writeKey } = await import("./vault.js");
+const { VaultKeyMismatch, VaultUnlockFailed, contextKey, forgetUnlockedKeys, writeKey } = await import("./vault.js");
 
 const API_URL = "https://getmyenv.com";
 const PROJECT_ID = "42";
@@ -256,3 +265,94 @@ describe("the keychain while an agent grant is active", { timeout: 60_000 }, () 
   });
 });
 
+
+// Real keys from a Vault password: slow on a busy machine.
+describe("the server cannot choose the key new context keys are sealed to", { timeout: 60_000 }, () => {
+  const PASSWORD = "mismatch-test-password";
+
+  async function withTty<T>(fn: () => Promise<T>): Promise<T> {
+    const tty = Object.getOwnPropertyDescriptor(process.stdin, "isTTY");
+    Object.defineProperty(process.stdin, "isTTY", { value: false, configurable: true });
+    process.env.GETMYENV_KEYCHAIN = "0";
+    try {
+      return await fn();
+    } finally {
+      forgetUnlockedKeys();
+      if (tty) Object.defineProperty(process.stdin, "isTTY", tty);
+      else delete (process.stdin as { isTTY?: boolean }).isTTY;
+    }
+  }
+
+  it("refuses to unlock when the server's public key is not ours, and stores nothing", async () => {
+    const user = await createUserKeys(PASSWORD);
+    const attacker = generateKeypair();
+    const vault: VaultInfo = {
+      holder: "user",
+      publicKey: attacker.publicKey,
+      wrappedPrivateKey: user.wrapped,
+      contexts: [{ id: 401, slug: "development", protection: "open", hasKey: false, sealedKey: null, keyVersion: 0 }],
+      claim: null,
+    };
+    const { linked, request } = linkedFor(vault);
+    resolveVaultPassword.mockResolvedValueOnce(PASSWORD);
+    await withTty(async () => {
+      await expect(
+        contextKey(linked, { id: 401, slug: "development", protection: "open" }, { create: true })
+      ).rejects.toBeInstanceOf(VaultKeyMismatch);
+    });
+    expect(request.mock.calls.filter(([method]) => method === "POST")).toHaveLength(0);
+  });
+
+  it("sends the opened key proof with a first context key, sealed to our own public key", async () => {
+    const user = await createUserKeys(PASSWORD);
+    const answer = new Uint8Array(32).fill(9);
+    let share: { contextId: number; sealedKey: NonNullable<VaultContext["sealedKey"]> } | null = null;
+    const current = (): VaultInfo => ({
+      holder: "user",
+      publicKey: user.publicKey,
+      wrappedPrivateKey: user.wrapped,
+      keyProof: { challenge: sealKeyProof(answer, user.publicKey), ticket: "t.k" },
+      contexts: [
+        {
+          id: 402,
+          slug: "development",
+          protection: "open",
+          hasKey: share !== null,
+          sealedKey: share?.sealedKey ?? null,
+          keyVersion: 1,
+        },
+      ],
+      claim: null,
+    });
+    const posts: Array<Record<string, unknown>> = [];
+    const request = vi.fn(async (method: string, _path: string, body?: unknown) => {
+      if (method === "POST") {
+        const b = body as { shares: Array<{ contextId: number; sealedKey: NonNullable<VaultContext["sealedKey"]> }> };
+        posts.push(body as Record<string, unknown>);
+        share = b.shares[0]!;
+        return { ok: true };
+      }
+      return current();
+    });
+    const linked = {
+      who: { isGuest: false, token: { kind: "folder" }, project: { id: PROJECT_ID } },
+      apiUrl: API_URL,
+      token: "t",
+      client: { request },
+      meta: null,
+    } as unknown as Linked;
+    resolveVaultPassword.mockResolvedValueOnce(PASSWORD);
+
+    const key = await withTty(async () =>
+      Array.from(await contextKey(linked, { id: 402, slug: "development", protection: "open" }, { create: true }))
+    );
+
+    expect(posts).toHaveLength(1);
+    const post = posts[0] as { publicKey: string; proof: { ticket: string; answer: string } };
+    expect(post.publicKey).toBe(user.publicKey);
+    expect(post.proof.ticket).toBe("t.k");
+    expect(Array.from(base64ToBytes(post.proof.answer))).toEqual(Array.from(answer));
+    const priv = await unwrapPrivateKey(PASSWORD, user.wrapped);
+    expect(Array.from(openSealedKey(share!.sealedKey, priv, 402))).toEqual(key);
+  });
+});

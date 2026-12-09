@@ -1,5 +1,7 @@
 import { VAULT_PASSWORD_HELP, validateVaultPassword } from "@getmyenv/shared";
-import { CLAIM_FILE_INVALID, claimFileInvalid, promptHidden, readClaimFile } from "./fs.js";
+import { CLAIM_FILE_INVALID, claimFileInvalid, claimFilePath, promptHidden, readClaimFile } from "./fs.js";
+import { assertLocalFileNotCommitted } from "./credentials.js";
+import { assertKnownGuest } from "./known-guests.js";
 
 /** Ask for a new Vault password twice. Same rule as the dashboard. */
 export async function promptNewVaultPassword(): Promise<string> {
@@ -52,8 +54,11 @@ export async function withPagePassword<T>(password: string, work: () => Promise<
  */
 export async function resolveVaultPassword(opts: ResolveVaultPasswordOpts): Promise<string> {
   if (opts.isGuest) {
+    // A claim.json someone else made holds their key: never encrypt with it silently.
+    assertLocalFileNotCommitted(claimFilePath(), "claim.json");
     const claim = readClaimFile();
     if (claim?.passphrase) {
+      await assertKnownGuest(claim.claimCode, claim.projectName);
       return claim.passphrase;
     }
     if (claimFileInvalid()) throw new Error(CLAIM_FILE_INVALID);

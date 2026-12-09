@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
@@ -319,11 +320,58 @@ export function ensureGitignoreHasEnv(cwd = process.cwd()): void {
     }
   }
   if (changed) {
-    fs.writeFileSync(gi, content);
+    writeGitignore(gi, content);
   }
+  warnIfNotIgnored(getProjectRoot(cwd), entries.filter((e) => !e.includes("*")));
 }
 
-/** Ignore one plaintext file written by `export -o`. Files outside the project are left alone. */
+/** Writes .gitignore, never through a symlink: the link could point anywhere. */
+function writeGitignore(gi: string, content: string): void {
+  let stat: fs.Stats | null = null;
+  try {
+    stat = fs.lstatSync(gi);
+  } catch {
+    stat = null;
+  }
+  if (stat && !stat.isFile()) {
+    throw new Error(
+      `${gi} is a symlink or not a regular file, so getmyenv does not write to it. Add the getmyenv lines to the file it points to, or replace it with a regular file.`
+    );
+  }
+  fs.writeFileSync(gi, content, { flag: stat ? "w" : "wx" });
+}
+
+/**
+ * A later line in .gitignore, such as `!.getmyenv/token.json`, can undo our
+ * entries. Ask git, and warn about each file git would still track. Says
+ * nothing without git or outside a repository.
+ */
+export function warnIfNotIgnored(root: string, files: string[]): string[] {
+  const notIgnored: string[] = [];
+  for (const file of files) {
+    let res;
+    try {
+      res = spawnSync("git", ["check-ignore", "-q", "--no-index", "--", file], {
+        cwd: root,
+        stdio: "ignore",
+        timeout: 5000,
+      });
+    } catch {
+      return [];
+    }
+    // 0: ignored. 1: not ignored. Anything else: no git or not a repository.
+    if (res.status === 1) notIgnored.push(file);
+    else if (res.status !== 0) return [];
+  }
+  for (const file of notIgnored) {
+    console.error(
+      `Warning: git does not ignore ${file}. A later line in .gitignore undoes it. Remove that line so the file stays on this machine.`
+    );
+  }
+  return notIgnored;
+}
+
+/** Ignore one file written by `export -o` or `backup`. Files outside the project are left alone. */
 export function ensureGitignoreHas(file: string, cwd = process.cwd()): void {
   const root = getProjectRoot(cwd);
   const rel = path.relative(root, path.resolve(cwd, file)).split(path.sep).join("/");
@@ -331,11 +379,10 @@ export function ensureGitignoreHas(file: string, cwd = process.cwd()): void {
   const gi = path.join(root, ".gitignore");
   const content = fs.existsSync(gi) ? fs.readFileSync(gi, "utf8") : "";
   const lines = content.split(/\r?\n/);
-  if (lines.includes(rel) || lines.includes(`/${rel}`)) return;
-  fs.writeFileSync(
-    gi,
-    content + (content.endsWith("\n") || content === "" ? "" : "\n") + rel + "\n"
-  );
+  if (!lines.includes(rel) && !lines.includes(`/${rel}`)) {
+    writeGitignore(gi, content + (content.endsWith("\n") || content === "" ? "" : "\n") + rel + "\n");
+  }
+  warnIfNotIgnored(root, [rel]);
 }
 
 export type ClaimFile = {

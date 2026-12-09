@@ -1,8 +1,11 @@
 import { pcErr as pc } from "./colors.js";
 import {
   createUserKeys,
+  bytesToBase64,
   generateContextKey,
+  openKeyProof,
   openSealedKey,
+  publicKeyFromPrivate,
   sealContextKey,
   splitServerToken,
   unwrapPrivateKey,
@@ -10,7 +13,7 @@ import {
   type SealedKey,
   type WrappedPrivateKey,
 } from "@getmyenv/crypto";
-import { VAULT_UNLOCK_DURATION } from "@getmyenv/shared";
+import { FACTS, VAULT_UNLOCK_DURATION } from "@getmyenv/shared";
 import { ApiError, type Protection } from "./api.js";
 import type { Linked } from "./bootstrap.js";
 import { resolveVaultPassword } from "./guest-key.js";
@@ -49,6 +52,8 @@ export type VaultInfo = {
   holder: "user" | "guest" | "token";
   publicKey: string | null;
   wrappedPrivateKey: WrappedPrivateKey | null;
+  /** A challenge sealed to publicKey. Opening it proves this machine holds the private key. */
+  keyProof?: { challenge: SealedKey; ticket: string } | null;
   contexts: VaultContext[];
   claim: {
     publicKey: string;
@@ -164,7 +169,7 @@ export async function contextKey(
       if (!opts.create || ctx.protection !== "open") {
         throw new Error(`${target.slug} has no values yet.`);
       }
-      vault = await initContextKey(linked, vault, ctx);
+      vault = await initContextKey(linked, ctx, privateKey);
       ctx = vault.contexts.find((c) => c.id === target.id)!;
     }
     const opened = openAll(vault, privateKey);
@@ -247,18 +252,28 @@ function openAll(vault: VaultInfo, privateKey: Uint8Array): Map<number, Uint8Arr
   return out;
 }
 
-/** First key of an open context. Another client may win the race: then use theirs. */
-async function initContextKey(linked: Linked, vault: VaultInfo, ctx: VaultContext): Promise<VaultInfo> {
+/**
+ * First key of an open context. Another client may win the race: then use theirs.
+ * The server takes it only with the answer to a challenge sealed to our public
+ * key, so a token without the Vault password cannot choose a context's key.
+ */
+async function initContextKey(linked: Linked, ctx: VaultContext, privateKey: Uint8Array): Promise<VaultInfo> {
+  const fresh = await fetchVault(linked);
+  const publicKey = publicKeyFromPrivate(privateKey);
+  if (fresh.publicKey !== publicKey) throw new VaultKeyMismatch();
+  if (!fresh.keyProof) throw new Error("This getmyenv server is too old for this CLI. Ask its owner to update it.");
+  const answer = openKeyProof(fresh.keyProof.challenge, privateKey);
   const key = generateContextKey();
   try {
     await linked.client.request("POST", "/api/cli/vault", {
-      publicKey: vault.publicKey,
-      shares: [{ contextId: ctx.id, sealedKey: sealContextKey(key, vault.publicKey!, ctx.id) }],
+      publicKey,
+      shares: [{ contextId: ctx.id, sealedKey: sealContextKey(key, publicKey, ctx.id) }],
+      proof: { ticket: fresh.keyProof.ticket, answer: bytesToBase64(answer) },
     });
   } catch (err) {
     if (!(err instanceof ApiError && err.status === 409)) throw err;
   } finally {
-    wipe(key);
+    wipe(key, answer);
   }
   return fetchVault(linked);
 }
@@ -293,8 +308,9 @@ async function holderPrivateKey(
   const maxAttempts = interactive ? 3 : 1;
   for (let attempt = 1; ; attempt++) {
     const password = await resolveVaultPassword({ isGuest });
+    let privateKey: Uint8Array;
     try {
-      return await unwrapPrivateKey(password, vault.wrappedPrivateKey);
+      privateKey = await unwrapPrivateKey(password, vault.wrappedPrivateKey);
     } catch {
       if (isGuest) {
         throw new Error("Could not unlock with the claim.json passphrase. Check .getmyenv/claim.json against the passphrase shown at creation.");
@@ -305,6 +321,27 @@ async function holderPrivateKey(
       }
       throw new VaultUnlockFailed();
     }
+    return verifiedPrivateKey(vault, privateKey);
+  }
+}
+
+/**
+ * New context keys are sealed to vault.publicKey. Make sure it is the key our
+ * private key makes, so a changed server row cannot redirect them.
+ */
+function verifiedPrivateKey(vault: VaultInfo, privateKey: Uint8Array): Uint8Array {
+  const derived = publicKeyFromPrivate(privateKey);
+  if (derived !== vault.publicKey) {
+    wipe(privateKey);
+    throw new VaultKeyMismatch();
+  }
+  return privateKey;
+}
+
+/** The server's public key does not match the unlocked private key. */
+export class VaultKeyMismatch extends Error {
+  constructor() {
+    super(FACTS.vaultKeyMismatch);
   }
 }
 

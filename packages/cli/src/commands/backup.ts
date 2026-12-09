@@ -9,7 +9,7 @@ import {
 } from "@getmyenv/crypto";
 import { slugify } from "@getmyenv/shared";
 import { ensureTokenAndLink } from "../lib/bootstrap.js";
-import { writePrivateFile } from "../lib/fs.js";
+import { ensureGitignoreHas, writePrivateFile } from "../lib/fs.js";
 
 type BackupOpts = { output?: string; apiUrl?: string };
 
@@ -52,6 +52,8 @@ export async function backupCommand(opts: BackupOpts): Promise<void> {
     opts.output ??
     path.join(process.cwd(), `${slugify(data.projectName) || "project"}.getmyenv-backup`);
   writePrivateFile(out, serializeBackup(envelope), { overwrite: false });
+  // It holds your wrapped private key: keep it out of git, like export -o.
+  ensureGitignoreHas(out);
   console.log(
     `${pc.green("✓")} Encrypted backup: ${out} (${data.values.length} values, ${data.contexts.length} open contexts)`
   );

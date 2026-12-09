@@ -63,7 +63,7 @@ export function parseHandoffLink(link: string): { origin: string; id: string; ke
   try {
     url = new URL(link.trim());
   } catch {
-    throw new Error("That is not a handoff link. Paste the whole link, in quotes: npx getmyenv receive '<link>'");
+    throw new Error("That is not a handoff link. Paste the whole link, in quotes: npx getmyenv receive \"<link>\"");
   }
   const m = /^\/h\/([^/]+)\/?$/.exec(url.pathname);
   if (!m || !HANDOFF_ID_RE.test(m[1]!)) {
@@ -201,7 +201,7 @@ export async function handoffCommand(rawName: string, opts: HandoffOpts): Promis
   console.error(`${pcErr.green("✓")} One-time link for ${name}. It works once, until ${formatTime(expiresAt)}.`);
   printPin(pin);
   console.error(pcErr.dim(`Anyone with the link can open it once. Send it to one person, then check: npx getmyenv handoff status`));
-  console.error(pcErr.dim(`They store it without a file: npx getmyenv receive '<link>'`));
+  console.error(pcErr.dim(`They store it without a file: npx getmyenv receive "<link>"`));
 }
 
 /** The PIN goes to the terminal (stderr), never next to the link on stdout. */

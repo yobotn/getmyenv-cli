@@ -157,3 +157,9 @@ export const AGENT_GRANT_MAX_MS = AGENT_GRANT_DURATION_CHOICES["8h"];
 /** Ended and expired grants keep their names, times and use count this long, for `grant status`. Never values. */
 export const AGENT_GRANT_KEEP_HOURS = 24;
 export const AGENT_GRANT_KEEP_MS = AGENT_GRANT_KEEP_HOURS * 60 * 60_000;
+
+/** The hourly retention sweep (apps/web/src/lib/retention.ts) deletes older rows. The privacy page states these. */
+export const EVENT_KEEP_DAYS = 365;
+export const WEBHOOK_DELIVERY_KEEP_DAYS = 30;
+/** Ended agent grants and access requests, after they expire. */
+export const ACCESS_KEEP_DAYS = 30;

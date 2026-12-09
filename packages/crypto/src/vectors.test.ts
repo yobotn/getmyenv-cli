@@ -31,7 +31,7 @@ describe("test vectors", () => {
     const key = await unwrapPrivateKey(V.vault.password, V.vault.wrapped);
     expect(hex(key)).toBe(V.vault.accountPrivateKeyHex);
     await expect(unwrapPrivateKey("wrong password", V.vault.wrapped)).rejects.toThrow();
-  });
+  }, 30_000); // Two Argon2id runs with production settings: slow on a busy machine.
 
   it("the private key opens the sealed context key, and that key opens the value", () => {
     const priv = bytes(V.vault.accountPrivateKeyHex);

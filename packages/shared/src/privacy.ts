@@ -65,8 +65,8 @@ export const PRIVACY_DATA = {
 export const LEGAL_PAGES = {
   privacy: {
     path: "apps/web/src/app/privacy/page.tsx",
-    updated: "2026-12-06",
-    hash: "675478d4ced77f67",
+    updated: "2026-12-08",
+    hash: "c55d3e8c132972b0",
   },
   terms: {
     path: "apps/web/src/app/terms/page.tsx",

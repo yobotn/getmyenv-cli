@@ -226,6 +226,62 @@ export function openCollectKey(sealed: SealedKey, privateKey: Uint8Array, reques
   }
 }
 
+function keyProofAad(recipientPublicKey: string): string {
+  return `getmyenv:v2:keyproof:${recipientPublicKey}`;
+}
+
+/**
+ * Seal a random 32-byte challenge to a holder's public key. Opening it proves
+ * the caller holds the private key (the Vault password), not only a token.
+ * Its own label: a context key or collect key never opens as a proof, so a
+ * server cannot use proofs to make a client reveal a key.
+ */
+export function sealKeyProof(challenge: Uint8Array, recipientPublicKey: string): SealedKey {
+  assertKey(challenge);
+  const recipient = base64ToBytes(recipientPublicKey);
+  assertKey(recipient);
+  const ephemeralPrivate = x25519.utils.randomSecretKey();
+  const ephemeralPublic = x25519.getPublicKey(ephemeralPrivate);
+  const shared = x25519.getSharedSecret(ephemeralPrivate, recipient);
+  const kek = sealKek(shared, ephemeralPublic, recipient);
+  try {
+    const { nonce, ciphertext } = aesGcmEncrypt(kek, challenge, keyProofAad(recipientPublicKey));
+    return {
+      version: CRYPTO_FORMAT_VERSION,
+      algorithm: SEAL,
+      ephemeralPublicKey: bytesToBase64(ephemeralPublic),
+      nonce: bytesToBase64(nonce),
+      ciphertext: bytesToBase64(ciphertext),
+    };
+  } finally {
+    wipe(ephemeralPrivate, shared, kek);
+  }
+}
+
+/** Open a challenge sealed by `sealKeyProof`. Throws when the private key does not match. */
+export function openKeyProof(sealed: SealedKey, privateKey: Uint8Array): Uint8Array {
+  if (sealed.version !== CRYPTO_FORMAT_VERSION || sealed.algorithm !== SEAL) {
+    throw new Error("Unsupported sealed key");
+  }
+  const recipientPublicKey = publicKeyFromPrivate(privateKey);
+  const recipient = base64ToBytes(recipientPublicKey);
+  const ephemeralPublic = base64ToBytes(sealed.ephemeralPublicKey);
+  const shared = x25519.getSharedSecret(privateKey, ephemeralPublic);
+  const kek = sealKek(shared, ephemeralPublic, recipient);
+  try {
+    const challenge = aesGcmDecrypt(
+      kek,
+      base64ToBytes(sealed.nonce),
+      base64ToBytes(sealed.ciphertext),
+      keyProofAad(recipientPublicKey)
+    );
+    assertKey(challenge);
+    return challenge;
+  } finally {
+    wipe(shared, kek);
+  }
+}
+
 function secretAad(name: string): string {
   return `getmyenv:v2:secret:${name}`;
 }

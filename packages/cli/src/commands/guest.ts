@@ -14,6 +14,7 @@ import {
 import { readFolderToken, writeFolderToken } from "../lib/credentials.js";
 import { ApiClient, resolveApiUrl } from "../lib/api.js";
 import { readTemplateFile } from "../lib/template-file.js";
+import { rememberGuest } from "../lib/known-guests.js";
 
 export type GuestOpts = {
   name?: string;
@@ -86,6 +87,7 @@ export async function createGuestProject(opts: CreateGuestOpts = {}): Promise<{
     projectName: created.projectName,
     context: created.context,
   });
+  rememberGuest(created.claimCode);
   writeClaimFile({
     claimCode: created.claimCode,
     passphrase,

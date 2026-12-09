@@ -1,7 +1,8 @@
 import { pcErr as pc } from "../lib/colors.js";
-import { GUEST_GRACE_DAYS } from "@getmyenv/shared";
+import { FACTS, GUEST_GRACE_DAYS } from "@getmyenv/shared";
 import {
   openSealedKey,
+  publicKeyFromPrivate,
   sealContextKey,
   unwrapPrivateKey,
   wipe,
@@ -24,6 +25,7 @@ import { ApiClient, ApiError, resolveApiUrl, type WhoamiResponse } from "../lib/
 import { authorizeFolder, openBrowser, pollWithRetry, sleep } from "../lib/authorize.js";
 import { createAccountKeys, type NewAccountKeys } from "../lib/recovery-code.js";
 import type { VaultInfo } from "../lib/vault.js";
+import { assertKnownGuest } from "../lib/known-guests.js";
 
 export type ClaimOpts = { apiUrl?: string };
 
@@ -63,6 +65,8 @@ async function finishClaim(owned: ApiClient, claim: ClaimFile): Promise<void> {
     return;
   }
 
+  // Claiming a guest project someone else made would hand you keys they also hold.
+  await assertKnownGuest(claim.claimCode, claim.projectName);
   let guestKey: Uint8Array;
   try {
     guestKey = await unwrapPrivateKey(claim.passphrase, vault.claim.wrappedPrivateKey);
@@ -75,7 +79,10 @@ async function finishClaim(owned: ApiClient, claim: ClaimFile): Promise<void> {
   let ownerPublicKey = vault.publicKey;
   let keys: NewAccountKeys["keys"] | undefined;
   try {
-    if (!ownerPublicKey) {
+    if (ownerPublicKey) {
+      // The context keys are sealed to this key. Check it is really the owner's.
+      await assertOwnerPublicKey(vault);
+    } else {
       const created = await askNewAccountKeys();
       wipe(created.privateKey);
       ownerPublicKey = created.publicKey;
@@ -106,6 +113,34 @@ async function finishClaim(owned: ApiClient, claim: ClaimFile): Promise<void> {
   console.error(
     pc.dim("claim.json was removed. Read-only contexts like Production are now available in the dashboard.\n")
   );
+}
+
+/**
+ * The owner's Vault password opens their private key, and its public key must be
+ * the one the server sent. Otherwise a changed server row would get the keys.
+ */
+async function assertOwnerPublicKey(vault: VaultInfo): Promise<void> {
+  if (!vault.wrappedPrivateKey) throw new Error("This account has no Vault password yet. Run claim again.");
+  for (let attempt = 1; ; attempt++) {
+    const password = await promptHidden("Your Vault password (hidden), to check your key: ");
+    if (!password) throw new Error("Vault password required. Run claim again.");
+    let privateKey: Uint8Array;
+    try {
+      privateKey = await unwrapPrivateKey(password, vault.wrappedPrivateKey);
+    } catch {
+      if (attempt < 3) {
+        console.error(pc.red("Wrong Vault password. Try again.\n"));
+        continue;
+      }
+      throw new Error("Could not unlock. Check your Vault password, then run claim again.");
+    }
+    try {
+      if (publicKeyFromPrivate(privateKey) !== vault.publicKey) throw new Error(FACTS.vaultKeyMismatch);
+      return;
+    } finally {
+      wipe(privateKey);
+    }
+  }
 }
 
 /** A signed-in folder token for the claimed project: reuse this folder's, or sign in. */

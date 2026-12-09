@@ -60,8 +60,24 @@ export function pickApiUrl(sources: {
 }): string {
   const raw =
     sources.override?.trim() || sources.env?.trim() || sources.tokenFile?.trim() || PRODUCTION_API;
-  if (!parseSafeUrl(raw)) {
+  const url = parseSafeUrl(raw);
+  if (!url) {
     throw new Error(`Refusing API URL ${raw}. Use https, or http://localhost for local development.`);
   }
-  return normalizeApiBase(raw);
+  const base = normalizeApiBase(raw);
+  // Only token.json chose this server, and the folder may come from someone else.
+  const fromTokenFile = !sources.override?.trim() && !sources.env?.trim() && Boolean(sources.tokenFile?.trim());
+  if (fromTokenFile && !isDefaultApiUrl(base) && !isLocalHost(url.hostname)) warnOtherServer(base);
+  return base;
+}
+
+let warned = false;
+
+/** Once per process: values go to the server .getmyenv/token.json names, not getmyenv.com. */
+function warnOtherServer(base: string): void {
+  if (warned) return;
+  warned = true;
+  console.error(
+    `Note: this folder's .getmyenv/token.json sends everything to ${base}, not getmyenv.com. If you did not set that up, run npx getmyenv unlink.\n`
+  );
 }
