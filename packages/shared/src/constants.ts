@@ -35,7 +35,7 @@ export const SESSION_IDLE_MS = SESSION_IDLE_DAYS * DAY_MS;
 export const OAUTH_FLOW_TTL_MS = 10 * 60_000;
 
 /** Oldest CLI the API accepts. Older CLIs get "Update: npx getmyenv@latest". */
-export const MIN_CLI_VERSION = "0.14.0";
+export const MIN_CLI_VERSION = "1.5.0";
 
 /**
  * Open: CLI can read and write. Machines are granted automatically.
