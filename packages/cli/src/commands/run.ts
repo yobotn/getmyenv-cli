@@ -1,6 +1,3 @@
-import { spawn, spawnSync } from "node:child_process";
-import os from "node:os";
-import { finished } from "node:stream/promises";
 import { pcErr as pc } from "../lib/colors.js";
 import { ensureTokenAndLink } from "../lib/bootstrap.js";
 import { resolveContext } from "../lib/context.js";
@@ -8,18 +5,12 @@ import { pendingFirstRunHints } from "../lib/first-run.js";
 import { readContextValues } from "../lib/read-context.js";
 import { readGrantValues, refuseUnderAgentGrant, shouldRunUnderGrant } from "./grant.js";
 import { workerDevHints } from "../lib/wrangler-dev.js";
-import { MaskStream, maskLabel, valuesToMask } from "../lib/mask-output.js";
+import { spawnChild } from "../lib/spawn-child.js";
 import { FACTS, unsafeEnvError } from "@getmyenv/shared";
 import { ApiError } from "../lib/api.js";
-import {
-  explainLines,
-  mergeEnv,
-  runContextLabel,
-  signalExitCode,
-  validationError,
-  isWindowsBatch,
-  windowsCommandLine,
-} from "../lib/run-env.js";
+import { explainLines, mergeEnv, runContextLabel, validationError } from "../lib/run-env.js";
+
+export { streamsToMask } from "../lib/spawn-child.js";
 
 export type RunOpts = {
   context?: string;
@@ -31,16 +22,6 @@ export type RunOpts = {
   /** false with --no-mask. Masking applies only to output that is not a terminal. */
   mask?: boolean;
 };
-
-/** Which of the child's output streams to pipe through the mask: the ones that are not a terminal. */
-export function streamsToMask(
-  opts: { mask?: boolean },
-  tty: { stdout: boolean; stderr: boolean },
-  count: number
-): { stdout: boolean; stderr: boolean } {
-  if (opts.mask === false || count === 0) return { stdout: false, stderr: false };
-  return { stdout: !tty.stdout, stderr: !tty.stderr };
-}
 
 /** Status lines go to stderr so the child's stdout stays clean for pipes. */
 const log = (line = "") => console.error(line);
@@ -54,27 +35,6 @@ async function withRunNeedsServer<T>(work: () => Promise<T>): Promise<T> {
       throw new ApiError(`${err.message}\n${FACTS.runNeedsServer}`, 0, err.code);
     }
     throw err;
-  }
-}
-
-/**
- * Stop the child when this process is told to stop. On Windows the child runs
- * under cmd.exe, and killing cmd leaves the app running, so end the whole tree.
- * Best effort: errors are ignored.
- */
-function stopChild(pid: number | undefined, sig: NodeJS.Signals, kill: () => void): void {
-  if (process.platform === "win32" && pid) {
-    try {
-      spawnSync("taskkill", ["/pid", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
-      return;
-    } catch {
-      /* fall back to kill */
-    }
-  }
-  try {
-    kill();
-  } catch {
-    /* already gone */
   }
 }
 
@@ -154,51 +114,12 @@ export async function runCommand(opts: RunOpts, childArgs: string[]): Promise<vo
     log(pc.yellow(line));
   }
 
-  const masked = valuesToMask(merged.applied, merged.env);
-  const pipes = streamsToMask(opts, { stdout: Boolean(process.stdout.isTTY), stderr: Boolean(process.stderr.isTTY) }, masked.length);
-  if (pipes.stdout || pipes.stderr) {
-    log(pc.dim(`Values in the output are hidden, like ${maskLabel(masked[0]!.name)}. Show them with --no-mask.`));
-  }
-  const stdio: ["inherit", "inherit" | "pipe", "inherit" | "pipe"] = [
-    "inherit",
-    pipes.stdout ? "pipe" : "inherit",
-    pipes.stderr ? "pipe" : "inherit",
-  ];
-  const [cmd, ...args] = childArgs;
-  const child =
-    process.platform === "win32"
-      ? spawn(windowsCommandLine(childArgs, { batch: isWindowsBatch(cmd!, merged.env) }), {
-          env: merged.env,
-          stdio,
-          shell: true,
-        })
-      : spawn(cmd!, args, { env: merged.env, stdio });
-  const masks: Array<{ mask: MaskStream; out: NodeJS.WritableStream }> = [];
-  if (child.stdout) masks.push({ mask: child.stdout.pipe(new MaskStream(masked)), out: process.stdout });
-  if (child.stderr) masks.push({ mask: child.stderr.pipe(new MaskStream(masked)), out: process.stderr });
-  for (const m of masks) m.mask.pipe(m.out, { end: false });
-  // Ctrl+C already reaches the child through the terminal. Only wait for it.
-  process.on("SIGINT", () => undefined);
-  // SIGTERM / SIGHUP (and SIGBREAK on Windows) are sent to this process only. Pass them on.
-  const stops: NodeJS.Signals[] = process.platform === "win32" ? ["SIGTERM", "SIGHUP", "SIGBREAK"] : ["SIGTERM", "SIGHUP"];
-  for (const sig of stops) {
-    process.on(sig, () => {
-      if (child.exitCode === null && child.signalCode === null) stopChild(child.pid, sig, () => child.kill(sig));
-    });
-  }
-  child.once("spawn", hints.markShown);
-  const code = await new Promise<number>((resolve) => {
-    child.on("error", (err) => {
-      log(pc.red(`Could not start ${cmd}: ${err.message}`));
-      resolve(127);
-    });
-    // "close" waits for piped output to finish, so nothing masked is cut off.
-    child.on("close", (c, signal) =>
-      resolve(c ?? (signal ? signalExitCode(signal, os.constants.signals) : 0))
-    );
+  const code = await spawnChild({
+    env: merged.env,
+    applied: merged.applied,
+    childArgs,
+    mask: opts.mask,
+    onSpawn: hints.markShown,
   });
-  // Let masked output reach the pipe before exiting.
-  await Promise.all(masks.map((m) => finished(m.mask).catch(() => undefined)));
-  await Promise.all(masks.map((m) => new Promise<void>((resolve) => m.out.write("", () => resolve()))));
   process.exit(code);
 }

@@ -34,12 +34,21 @@ import { readLine } from "../lib/fs.js";
 import { syncFromLinked } from "../lib/template-file.js";
 import { assertWritable, uploadValues } from "../lib/upload.js";
 import { writeKey } from "../lib/vault.js";
+import { deliverToCommand } from "../lib/deliver.js";
 import { refuseUnderAgentGrant } from "./grant.js";
 import { parseHandoffExpiry } from "./handoff.js";
 import { invalidNameMessage, looksLikeSecret, SECRET_NAME_MESSAGE } from "./set.js";
 
 export type CollectOpts = { context?: string; apiUrl?: string; expires?: string; note?: string };
-export type CollectPullOpts = { context?: string; apiUrl?: string };
+export type CollectPullOpts = {
+  context?: string;
+  apiUrl?: string;
+  /** With a command after --: also write NAME=value lines to its input. */
+  stdin?: boolean;
+  /** false with --no-mask. */
+  mask?: boolean;
+  allowUnsafeEnv?: boolean;
+};
 
 /** Where a link stands. The server decides it with its own clock. */
 export type CollectState = "waiting" | "expired" | "sent" | "pulled" | "values_deleted";
@@ -340,8 +349,18 @@ export function openCollected(
  * `collect pull`: store every value sent through this folder's links, in the
  * context each link was made for, or in `-c`. Never prints a value.
  */
-export async function collectPullCommand(opts: CollectPullOpts, pullLink?: string): Promise<void> {
+export async function collectPullCommand(opts: CollectPullOpts, pullLink?: string, childArgs: string[] = []): Promise<void> {
+  if (childArgs.length === 0 && opts.stdin) {
+    throw new Error("--stdin writes to a command. Put the command after --: npx getmyenv collect pull --stdin -- <command>");
+  }
+  if (childArgs.length > 0 && opts.context) {
+    throw new Error("-c picks where to store the values, and with a command after -- nothing is stored. Drop -c.");
+  }
   if (pullLink !== undefined) addPullLink(pullLink, opts);
+  if (childArgs.length > 0) {
+    await pullToCommand(opts, childArgs);
+    return;
+  }
   if (!getSessionToken()) {
     await pullWithoutProject(opts, pullLink !== undefined);
     return;
@@ -594,4 +613,98 @@ async function pullWithoutProject(opts: CollectPullOpts, savedPullLink = false):
   for (const r of received) for (const [name, value] of Object.entries(r.values)) console.log(`${name}=${value}`);
   await finishWithoutProject(apiUrl, received);
   console.error(pcErr.dim("Shown once. The server deleted them. Copy them where they belong, then clear this terminal."));
+}
+
+/**
+ * `collect pull -- <command>`: give the values that arrived to one command,
+ * in its environment (and its input with --stdin). Needs no project and stores
+ * nothing. The server deletes them only when the command succeeds, so a failed
+ * command can run again while the values wait.
+ */
+async function pullToCommand(opts: CollectPullOpts, childArgs: string[]): Promise<void> {
+  // Like run: under an agent grant, values stay hidden in the output.
+  if (opts.mask === false) refuseUnderAgentGrant("collect pull --no-mask");
+  const values: Record<string, string> = {};
+  const finish: Array<() => Promise<void>> = [];
+  const finishedIds: string[] = [];
+  let waiting = 0;
+
+  // Links made in this folder's project, if it has one.
+  let apiUrl = resolveApiUrl(opts.apiUrl);
+  if (getSessionToken()) {
+    const linked = await ensureTokenAndLink({ apiUrl: opts.apiUrl, quiet: true });
+    refuseServerToken(linked);
+    apiUrl = linked.apiUrl;
+    const origin = new URL(linked.apiUrl).origin;
+    const local = Object.entries(readCollectEntries()).filter(
+      ([, e]) => e.projectId === linked.who.project.id && e.apiOrigin === origin && !e.pullSecret
+    );
+    const rows = local.length > 0 ? new Map((await listRows(linked)).map((r) => [r.id, r])) : new Map<string, CollectRow>();
+    const ended: string[] = [];
+    for (const [id, entry] of local) {
+      const row = rows.get(id);
+      const state = row ? collectRowState(row) : "pulled";
+      if (state === "waiting") {
+        waiting++;
+        continue;
+      }
+      if (state !== "sent") {
+        ended.push(id);
+        continue;
+      }
+      let sent: { sealedKey: string; values: Record<string, string> };
+      try {
+        sent = await linked.client.request("POST", `/api/cli/collect/${id}/pull`);
+      } catch (err) {
+        const gone = goneReason(err);
+        if (gone) {
+          console.error(pcErr.dim(goneMessage(entry.names, gone)));
+          ended.push(id);
+          continue;
+        }
+        throw err;
+      }
+      try {
+        Object.assign(values, openCollected(id, entry, sent));
+      } catch {
+        ended.push(id);
+        console.error(pcErr.yellow(`${entry.names.join(", ")}: the values could not be decrypted with this folder's key. Make a new link.`));
+        continue;
+      }
+      finishedIds.push(id);
+      finish.push(() => linked.client.request("POST", `/api/cli/collect/${id}/done`));
+    }
+    removeCollectEntries(ended);
+  }
+
+  // Links made without a project, and pull links from the ask page.
+  const earlier = await fetchWithoutProject(apiUrl);
+  waiting += earlier.waiting;
+  for (const r of earlier.received) Object.assign(values, r.values);
+  if (earlier.received.length > 0) finish.push(() => finishWithoutProject(apiUrl, earlier.received));
+
+  if (Object.keys(values).length === 0) {
+    console.error(
+      waiting > 0
+        ? `${plural(waiting, "link")} still waiting for values. Nothing ran. Run collect pull again once they are sent.`
+        : "No values arrived through this folder's collect links. Nothing ran. Make one: npx getmyenv collect NAME"
+    );
+    process.exitCode = 1;
+    return;
+  }
+  const code = await deliverToCommand(values, childArgs, opts, "collect links");
+  if (code !== 0) {
+    console.error(
+      pcErr.yellow(
+        `${childArgs[0]} exited with ${code}. The values were not deleted: they wait up to ${COLLECT_PULL_DURATION}. Fix the command and run collect pull again.`
+      )
+    );
+    process.exitCode = code;
+    return;
+  }
+  // Delivered: now the server deletes the ciphertext, and the keys go.
+  for (const done of finish) await done();
+  removeCollectEntries(finishedIds);
+  console.error(pcErr.dim("The server deleted them."));
+  if (waiting > 0) console.error(pcErr.dim(`${plural(waiting, "link")} still waiting for values.`));
 }

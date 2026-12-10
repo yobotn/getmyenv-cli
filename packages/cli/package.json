@@ -1,6 +1,6 @@
 {
   "name": "getmyenv",
-  "version": "1.5.1",
+  "version": "1.6.0",
   "description": "Hand off API keys and environment variables, encrypted on your device: one-time links, ask links, an MCP server for coding agents, and run. We store ciphertext only.",
   "type": "module",
   "bin": {

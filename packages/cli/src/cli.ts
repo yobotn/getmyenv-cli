@@ -54,6 +54,19 @@ export function splitRunArgs(
   return { command: operands };
 }
 
+/**
+ * Split `receive` and `collect pull` operands around `--`: the link before it,
+ * the command after it. Without `--` there is no command.
+ */
+export function splitDeliverArgs(operands: string[], argv: string[]): { link?: string; command: string[] } {
+  const dash = argv.indexOf("--");
+  if (dash < 0) return { link: operands[0], command: [] };
+  const command = argv.slice(dash + 1);
+  const before = operands.slice(0, Math.max(0, operands.length - command.length));
+  if (before.length > 1) throw new Error(`Too many arguments before --: ${before.slice(1).join(" ")}. Quote the link.`);
+  return { link: before[0], command };
+}
+
 /** Each flag name of an option ("-c, --context <slug>"), and whether it takes a value. */
 function flagNames(flags: string): { names: string[]; takesValue: boolean } {
   return {
@@ -167,11 +180,21 @@ export function buildProgram(argv: string[]): Command {
   const handoff = define(program, "handoff", false);
   define(handoff, "handoff send").action((name: string, opts) => handoffCommand(name, opts));
   define(handoff, "handoff status").action((opts) => handoffStatusCommand(opts));
-  define(program, "receive").action((link: string, opts) => receiveCommand(link, opts));
+  define(program, "receive")
+    .allowExcessArguments(true)
+    .action(async (_link: string | undefined, opts, cmd: Command) => {
+      const split = splitDeliverArgs(cmd.args, argv);
+      await receiveCommand(split.link, opts, split.command);
+    });
   const collect = define(program, "collect", false);
   define(collect, "collect ask").action((names: string[], opts) => collectCommand(names, opts));
   define(collect, "collect status").action((opts) => collectStatusCommand(opts));
-  define(collect, "collect pull").action((link: string | undefined, opts) => collectPullCommand(opts, link));
+  define(collect, "collect pull")
+    .allowExcessArguments(true)
+    .action(async (_link: string | undefined, opts, cmd: Command) => {
+      const split = splitDeliverArgs(cmd.args, argv);
+      await collectPullCommand(opts, split.link, split.command);
+    });
   const grant = define(program, "grant", false);
   define(grant, "grant create").action((names: string[], opts) => grantCommand(names, opts));
   define(grant, "grant status").action((opts) => grantStatusCommand(opts));

@@ -62,7 +62,7 @@ my-app/
 ```
 
 <!-- cli:help -->
-Output of `npx getmyenv --help` (1.5.1):
+Output of `npx getmyenv --help` (1.6.0):
 
 ```text
 Usage: getmyenv [options] [command]
@@ -96,9 +96,10 @@ Commands:
                               wrangler login)
   handoff                     Send one value to another person through a
                               one-time link, instead of chat
-  receive [options] <link>    Store a value from a handoff link in this project,
-                              without printing it. Opens the link, so it stops
-                              working
+  receive [options] [link]    Store a value from a handoff link in this project,
+                              without printing it. With a command after --, give
+                              it to that command instead: no project, nothing
+                              stored. Opens the link, so it stops working
   collect                     Ask someone without an account for values through
                               a one-time link. They type them in a browser
   grant                       Let an AI agent on this machine run the app with

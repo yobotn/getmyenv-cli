@@ -48,6 +48,29 @@ export const CLI_CONTEXT_OPTION: CliOption = {
   description: "Context to use (default: the server token's context, then project.json, then development)",
 };
 
+/** `receive --clipboard`: the link reaches the CLI without a chat or a command line. */
+const DELIVER_CLIPBOARD_OPTION: CliOption = {
+  flags: "--clipboard",
+  description: "Read the link from the clipboard. Copy it, then run this: the link never goes through a chat, a command line or shell history",
+};
+
+/** Options for giving values to a command after --, shared by receive and collect pull. */
+const DELIVER_OPTIONS: CliOption[] = [
+  {
+    flags: "--stdin",
+    description:
+      "With a command after --: also write NAME=value lines to its input, for example to add them to an env file on a server",
+  },
+  {
+    flags: "--no-mask",
+    description: "With a command after --: show values in its output. By default, output that goes to a pipe or a file hides them",
+  },
+  {
+    flags: "--allow-unsafe-env",
+    description: "With a command after --: pass names like NODE_OPTIONS or PATH, which change how programs start",
+  },
+];
+
 export const CLI_API_OPTION: CliOption = { flags: "--api-url <url>", description: "API base URL" };
 
 export const CLI_YES_OPTION: CliOption = { flags: "--yes", description: "Do not ask for confirmation" };
@@ -300,15 +323,21 @@ export const CLI_COMMANDS: CliCommand[] = [
   },
   {
     name: "receive",
-    description: "Store a value from a handoff link in this project, without printing it. Opens the link, so it stops working",
-    args: [{ name: "<link>", description: "The whole link, in quotes, with the part after #" }],
+    description:
+      "Store a value from a handoff link in this project, without printing it. With a command after --, give it to that command instead: no project, nothing stored. Opens the link, so it stops working",
+    usage: "[link] [options] [-- <command...>]",
+    args: [{ name: "[link]", description: "The whole link, in quotes, with the part after #. Or copy it and use --clipboard" }],
     options: [
       CLI_CONTEXT_OPTION,
-      { flags: "--as <name>", description: "Store it under another name (default: the name it was sent with)" },
+      { flags: "--as <name>", description: "Use another name (default: the name it was sent with)" },
+      DELIVER_CLIPBOARD_OPTION,
+      ...DELIVER_OPTIONS,
     ],
     examples: [
       'npx getmyenv receive "https://getmyenv.com/h/<id>#<key>"',
       'npx getmyenv receive "<link>" --as STRIPE_KEY -c staging',
+      "npx getmyenv receive --clipboard -- npm run deploy",
+      "npx getmyenv receive --clipboard --stdin -- ssh my-server 'cat >> /srv/app/.env'",
     ],
   },
   {
@@ -344,7 +373,8 @@ export const CLI_COMMANDS: CliCommand[] = [
   },
   {
     name: "collect pull",
-    description: "Store the values sent through this folder's collect links in the context each link was made for. With a pull link from the ask page, stores that link's values too. Without a project, asks first: keep them in a project (no account needed), or show each once. Never prints a value in a project, never writes a file",
+    description: "Store the values sent through this folder's collect links in the context each link was made for. With a pull link from the ask page, stores that link's values too. Without a project, asks first: keep them in a project (no account needed), or show each once. With a command after --, gives them to that command instead: no project, nothing stored. Never prints a value in a project, never writes a file",
+    usage: "[pull link] [options] [-- <command...>]",
     args: [
       {
         name: "[pull link]",
@@ -356,11 +386,14 @@ export const CLI_COMMANDS: CliCommand[] = [
         flags: "-c, --context <slug>",
         description: "Store them in this context instead, for example when a link's context became Read-only",
       },
+      ...DELIVER_OPTIONS,
     ],
     examples: [
       "npx getmyenv collect pull",
       "npx getmyenv collect pull -c staging",
       'npx getmyenv collect pull "https://getmyenv.com/c/<id>/pull#<secret>"',
+      "npx getmyenv collect pull -- npm run deploy",
+      "npx getmyenv collect pull --stdin -- ssh my-server 'cat >> /srv/app/.env'",
     ],
   },
   {

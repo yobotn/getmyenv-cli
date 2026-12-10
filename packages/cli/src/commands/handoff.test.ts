@@ -42,6 +42,13 @@ vi.mock("../lib/api.js", async (importOriginal) => ({
     request = request;
   },
 }));
+const delivered = vi.fn(async (_v: Record<string, string>, _c: string[], _o: unknown, _s: string) => 0);
+let clipboardText = "";
+vi.mock("../lib/deliver.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../lib/deliver.js")>()),
+  deliverToCommand: delivered,
+}));
+vi.mock("../lib/clipboard.js", () => ({ readClipboard: () => clipboardText }));
 vi.mock("../lib/fs.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/fs.js")>()),
   promptHidden: prompted,
@@ -79,6 +86,10 @@ beforeEach(() => {
   protection = "open";
   session = "gme_folder";
   clients.length = 0;
+  delivered.mockReset();
+  delivered.mockImplementation(async () => 0);
+  clipboardText = "";
+  process.exitCode = undefined;
   prompted.mockReset();
   prompted.mockImplementation(async () => SECRET);
   request.mockReset();
@@ -421,5 +432,90 @@ describe("receiveCommand", () => {
     request.mockRejectedValue(new ApiError("gone", 404, "handoff_gone"));
     await expect(receiveCommand(link, {})).rejects.toThrow("already opened, has expired");
     expect(upload).not.toHaveBeenCalled();
+  });
+});
+
+describe("receive to a command (-- <command>)", () => {
+  const key = new Uint8Array(32).fill(7);
+  const link = `${API}/h/${ID}#${Buffer.from(key).toString("base64url")}`;
+  const ciphertext = serializePayload(encryptSecret(key, "DEVTO_API_KEY", SECRET));
+  const serves = () =>
+    request.mockImplementation(async () => {
+      order.push("open");
+      return { name: "DEVTO_API_KEY", ciphertext };
+    });
+
+  it("needs no project: no token, no guest project, nothing stored or printed, the value goes only to the command", async () => {
+    session = undefined;
+    serves();
+    await receiveCommand(link, {}, ["node", "deploy.js"]);
+    expect(ensure).not.toHaveBeenCalled();
+    expect(writeKey).not.toHaveBeenCalled();
+    expect(upload).not.toHaveBeenCalled();
+    expect(clients).toEqual([`${API} no-token`]);
+    expect(request).toHaveBeenCalledWith("POST", `/api/cli/handoffs/${ID}/open`);
+    expect(JSON.stringify(request.mock.calls)).not.toContain(Buffer.from(key).toString("base64url"));
+    expect(delivered).toHaveBeenCalledTimes(1);
+    expect(delivered.mock.calls[0]![0]).toEqual({ DEVTO_API_KEY: SECRET });
+    expect(delivered.mock.calls[0]![1]).toEqual(["node", "deploy.js"]);
+    expect(out.join("\n")).not.toContain(SECRET);
+    expect(process.exitCode).toBe(0);
+  });
+
+  it("does not touch the folder's project even when it has one", async () => {
+    serves();
+    await receiveCommand(link, { as: "API_TOKEN" }, ["node", "deploy.js"]);
+    expect(ensure).not.toHaveBeenCalled();
+    expect(upload).not.toHaveBeenCalled();
+    expect(delivered.mock.calls[0]![0]).toEqual({ API_TOKEN: SECRET });
+  });
+
+  it("reads the link from the clipboard, so it never goes through a chat or a command line", async () => {
+    session = undefined;
+    clipboardText = `  ${link}\n`;
+    serves();
+    await receiveCommand(undefined, { clipboard: true }, ["node", "deploy.js"]);
+    expect(request).toHaveBeenCalledWith("POST", `/api/cli/handoffs/${ID}/open`);
+    expect(delivered.mock.calls[0]![0]).toEqual({ DEVTO_API_KEY: SECRET });
+  });
+
+  it("refuses a link and --clipboard together, and an empty clipboard, before opening anything", async () => {
+    await expect(receiveCommand(link, { clipboard: true }, ["x"])).rejects.toThrow("not both");
+    await expect(receiveCommand(undefined, { clipboard: true }, ["x"])).rejects.toThrow("clipboard is empty");
+    await expect(receiveCommand(undefined, {}, ["x"])).rejects.toThrow("--clipboard");
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it("only talks to this CLI's own server, never a host from the link", async () => {
+    session = undefined;
+    await expect(receiveCommand(link.replace(API, "https://evil.test"), {}, ["x"])).rejects.toThrow("This link is from https://evil.test");
+    expect(request).not.toHaveBeenCalled();
+    expect(delivered).not.toHaveBeenCalled();
+  });
+
+  it("refuses -c, and an unsafe --as name, before the link is used", async () => {
+    await expect(receiveCommand(link, { context: "staging" }, ["x"])).rejects.toThrow("Drop -c");
+    await expect(receiveCommand(link, { as: "NODE_OPTIONS" }, ["x"])).rejects.toThrow("The link still works");
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it("refuses an unsafe sent name, and says the link is used", async () => {
+    request.mockResolvedValue({ name: "NODE_OPTIONS", ciphertext: serializePayload(encryptSecret(key, "NODE_OPTIONS", SECRET)) });
+    await expect(receiveCommand(link, {}, ["x"])).rejects.toThrow("The link is used now");
+    expect(delivered).not.toHaveBeenCalled();
+  });
+
+  it("passes the command's exit code on, and says the link is used", async () => {
+    serves();
+    delivered.mockResolvedValue(3);
+    await receiveCommand(link, {}, ["node", "deploy.js"]);
+    expect(process.exitCode).toBe(3);
+    expect(out.join("\n")).toContain("exited with 3");
+    expect(out.join("\n")).not.toContain(SECRET);
+  });
+
+  it("--stdin without a command is refused", async () => {
+    await expect(receiveCommand(link, { stdin: true })).rejects.toThrow("Put the command after --");
+    expect(request).not.toHaveBeenCalled();
   });
 });

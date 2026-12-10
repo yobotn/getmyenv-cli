@@ -31,11 +31,24 @@ import { decryptContext, type ContextData } from "../lib/read-context.js";
 import { syncFromLinked } from "../lib/template-file.js";
 import { assertWritable, uploadValues } from "../lib/upload.js";
 import { writeKey } from "../lib/vault.js";
+import { readClipboard } from "../lib/clipboard.js";
+import { deliverToCommand, unsafeDeliverError } from "../lib/deliver.js";
 import { refuseUnderAgentGrant } from "./grant.js";
 import { invalidNameMessage, looksLikeSecret, SECRET_NAME_MESSAGE } from "./set.js";
 
 export type HandoffOpts = { context?: string; apiUrl?: string; expires?: string; prompt?: boolean; pin?: boolean };
-export type ReceiveOpts = { context?: string; apiUrl?: string; as?: string };
+export type ReceiveOpts = {
+  context?: string;
+  apiUrl?: string;
+  as?: string;
+  /** --clipboard: read the link from the clipboard, so it never appears in a chat or a command line. */
+  clipboard?: boolean;
+  /** With a command after --: also write NAME=value to its input. */
+  stdin?: boolean;
+  /** false with --no-mask. */
+  mask?: boolean;
+  allowUnsafeEnv?: boolean;
+};
 
 /** Without a terminal there is no human to send the link to, and an agent could read the value back. */
 export const HANDOFF_NO_TTY =
@@ -343,9 +356,33 @@ export async function openHandoffLink(
   }
 }
 
-/** `receive <link>`: open a handoff once and store the value in this project. Never prints it. */
-export async function receiveCommand(link: string, opts: ReceiveOpts): Promise<void> {
-  const parsed = parseHandoffLink(link);
+/** The link from the command line, or with --clipboard from the clipboard. Never both. */
+function receiveLink(link: string | undefined, opts: ReceiveOpts): string {
+  if (opts.clipboard) {
+    if (link !== undefined) throw new Error("Give the link or --clipboard, not both.");
+    const copied = readClipboard().trim();
+    if (!copied) throw new Error("The clipboard is empty. Copy the whole link first, then run receive --clipboard again.");
+    return copied;
+  }
+  if (link === undefined) {
+    throw new Error('Give the link in quotes, or copy it and use --clipboard: npx getmyenv receive --clipboard -- <command>');
+  }
+  return link;
+}
+
+/**
+ * `receive <link>`: open a handoff once and store the value in this project.
+ * With a command after --, hand the value to that command instead: no
+ * project, nothing stored. Never prints it.
+ */
+export async function receiveCommand(link: string | undefined, opts: ReceiveOpts, childArgs: string[] = []): Promise<void> {
+  const raw = receiveLink(link, opts);
+  if (childArgs.length > 0) {
+    await receiveToCommand(raw, opts, childArgs);
+    return;
+  }
+  if (opts.stdin) throw new Error("--stdin writes to a command. Put the command after --: npx getmyenv receive \"<link>\" --stdin -- <command>");
+  const parsed = parseHandoffLink(raw);
   if (opts.as !== undefined && !variableNameSchema.safeParse(opts.as).success) {
     throw new Error(invalidNameMessage(opts.as));
   }
@@ -395,4 +432,59 @@ export async function receiveCommand(link: string, opts: ReceiveOpts): Promise<v
   if (target !== opened.name) console.log(pc.dim(`Sent as ${opened.name}.`));
   console.log(pc.dim("The link no longer works."));
   syncFromLinked(linked, { added: linked.who.keys.some((k) => k.name === target) ? [] : [target] });
+}
+
+/**
+ * `receive <link> -- <command>`: open the handoff and give the value to one
+ * command, in its environment (and its input with --stdin). Needs no project
+ * and no account, and stores nothing. The link is used even if the command fails.
+ */
+async function receiveToCommand(raw: string, opts: ReceiveOpts, childArgs: string[]): Promise<void> {
+  // Like run: under an agent grant, values stay hidden in the output.
+  if (opts.mask === false) refuseUnderAgentGrant("receive --no-mask");
+  if (opts.context) {
+    throw new Error("-c picks where to store the value, and with a command after -- nothing is stored. Drop -c.");
+  }
+  const parsed = parseHandoffLink(raw);
+  if (opts.as !== undefined) {
+    if (!variableNameSchema.safeParse(opts.as).success) throw new Error(invalidNameMessage(opts.as));
+    const unsafe = unsafeDeliverError([opts.as], opts);
+    if (unsafe) throw new Error(`${unsafe} The link still works.`);
+  }
+  // Only this CLI's own server, never a host taken from the link.
+  const apiUrl = resolveApiUrl(opts.apiUrl);
+  const ownOrigin = new URL(apiUrl).origin;
+  if (parsed.origin !== ownOrigin) {
+    parsed.key.fill(0);
+    throw new Error(`This link is from ${parsed.origin}, but this CLI uses ${ownOrigin}. Open the link in a browser instead.`);
+  }
+  let opened: { name: string; ciphertext: string; key: Uint8Array };
+  try {
+    opened = await openHandoffLink(new ApiClient(apiUrl), parsed.id, parsed.key);
+  } catch (err) {
+    parsed.key.fill(0);
+    throw err;
+  }
+  if (!variableNameSchema.safeParse(opened.name).success) {
+    opened.key.fill(0);
+    parsed.key.fill(0);
+    throw new Error("The link holds an invalid name. Nothing was passed. Ask the sender for a new link.");
+  }
+  let value: string;
+  try {
+    value = decryptSecret(opened.key, opened.name, parsePayload(opened.ciphertext));
+  } catch {
+    throw new Error("Could not decrypt the value. The key in the link does not match. The link is used now: ask the sender for a new one.");
+  } finally {
+    opened.key.fill(0);
+    parsed.key.fill(0);
+  }
+  const target = opts.as ?? opened.name;
+  const unsafe = unsafeDeliverError([target], opts);
+  if (unsafe) throw new Error(`${unsafe} The link is used now: ask the sender for a new one.`);
+  const code = await deliverToCommand({ [target]: value }, childArgs, opts, "a handoff link");
+  if (code !== 0) {
+    console.error(pcErr.yellow(`${childArgs[0]} exited with ${code}. The link is used now: if ${target} did not arrive, ask the sender for a new link.`));
+  }
+  process.exitCode = code;
 }

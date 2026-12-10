@@ -67,6 +67,11 @@ vi.mock("../lib/fs.js", async (importOriginal) => ({
   readLine: vi.fn(async () => answers.shift() ?? ""),
 }));
 vi.mock("./start.js", () => ({ startSetup }));
+const delivered = vi.fn(async (_v: Record<string, string>, _c: string[], _o: unknown, _s: string) => 0);
+vi.mock("../lib/deliver.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../lib/deliver.js")>()),
+  deliverToCommand: delivered,
+}));
 
 const { collectCommand, collectPullCommand, collectRowState, collectStatusCommand, collectStatusLines, openCollected, parseCollectNames } = await import(
   "./collect.js"
@@ -113,6 +118,8 @@ beforeEach(() => {
   answers.length = 0;
   clients.length = 0;
   startSetup.mockClear();
+  delivered.mockReset();
+  delivered.mockImplementation(async () => 0);
   request.mockReset();
   upload.mockReset();
   writeKey.mockReset();
@@ -527,6 +534,122 @@ describe("collect in a folder without a project", () => {
       );
       expect(request).not.toHaveBeenCalled();
       expect(fs.existsSync(collectFilePath())).toBe(false);
+    });
+  });
+
+  describe("pull to a command (-- <command>)", () => {
+    beforeEach(() => {
+      // An AI agent: no terminal anywhere.
+      Object.defineProperty(process.stdin, "isTTY", { value: false, configurable: true });
+      Object.defineProperty(process.stdout, "isTTY", { value: false, configurable: true });
+    });
+
+    it("needs no project and no terminal: the values go only to the command, then the server deletes them", async () => {
+      const link = await makeLink();
+      serverSent(link);
+      await collectPullCommand({}, undefined, ["node", "deploy.js"]);
+      expect(ensure).not.toHaveBeenCalled();
+      expect(startSetup).not.toHaveBeenCalled();
+      expect(upload).not.toHaveBeenCalled();
+      expect(delivered).toHaveBeenCalledTimes(1);
+      expect(delivered.mock.calls[0]![0]).toEqual({ API_KEY: SECRET });
+      expect(delivered.mock.calls[0]![1]).toEqual(["node", "deploy.js"]);
+      const paths = request.mock.calls.map((c) => c[1]);
+      expect(paths.indexOf(`/api/collect/${ID}/done`)).toBeGreaterThan(paths.indexOf(`/api/collect/${ID}/pull`));
+      expect(readCollectEntries()[ID]).toBeUndefined();
+      expect(out.join("\n")).not.toContain(SECRET);
+      expect(fs.existsSync(path.join(dir, ".getmyenv", "token.json"))).toBe(false);
+    });
+
+    it("a failed command deletes nothing: the values and the key stay for the next try", async () => {
+      const link = await makeLink();
+      serverSent(link);
+      delivered.mockResolvedValue(2);
+      await collectPullCommand({}, undefined, ["node", "deploy.js"]);
+      expect(request.mock.calls.map((c) => c[1])).not.toContain(`/api/collect/${ID}/done`);
+      expect(readCollectEntries()[ID]).toBeDefined();
+      expect(process.exitCode).toBe(2);
+      expect(out.join("\n")).toContain("were not deleted");
+      expect(out.join("\n")).not.toContain(SECRET);
+    });
+
+    it("while waiting, runs nothing and exits 1", async () => {
+      await makeLink();
+      request.mockResolvedValueOnce({ state: "waiting", expiresAt: "2026-12-07T00:00:00.000Z" });
+      await collectPullCommand({}, undefined, ["node", "deploy.js"]);
+      expect(delivered).not.toHaveBeenCalled();
+      expect(process.exitCode).toBe(1);
+      expect(out.join("\n")).toContain("Nothing ran");
+      expect(readCollectEntries()[ID]).toBeDefined();
+    });
+
+    it("while an agent grant is active, keeps values hidden: --no-mask is refused", async () => {
+      const link = await makeLink();
+      serverSent(link);
+      fs.writeFileSync(
+        path.join(dir, ".getmyenv", "grant.json"),
+        JSON.stringify({
+          version: 1,
+          grants: {
+            ["g".repeat(22)]: {
+              key: "k".repeat(43),
+              apiOrigin: API,
+              projectId: "p1",
+              context: "development",
+              names: ["DATABASE_URL"],
+              expiresAt: new Date(Date.now() + 600_000).toISOString(),
+              createdAt: new Date().toISOString(),
+            },
+          },
+        })
+      );
+      await expect(collectPullCommand({ mask: false }, undefined, ["node", "deploy.js"])).rejects.toThrow("agent grant is active");
+      expect(delivered).not.toHaveBeenCalled();
+      // Masked delivery still works: these values were sent for the agent, not taken from the vault.
+      await collectPullCommand({}, undefined, ["node", "deploy.js"]);
+      expect(delivered).toHaveBeenCalledTimes(1);
+    });
+
+    it("refuses -c, and --stdin without a command", async () => {
+      await makeLink();
+      await expect(collectPullCommand({ context: "staging" }, undefined, ["x"])).rejects.toThrow("Drop -c");
+      await expect(collectPullCommand({ stdin: true })).rejects.toThrow("Put the command after --");
+      expect(delivered).not.toHaveBeenCalled();
+    });
+
+    it("in a project folder, gives the project's links to the command without storing them", async () => {
+      session = "gme_folder";
+      request.mockResolvedValueOnce({ id: ID, expiresAt: new Date(Date.now() + 3_600_000).toISOString() });
+      await collectCommand(["API_KEY"], { context: "staging" });
+      const link = out.find((l) => l.includes(`/c/${ID}#`))!;
+      const sent = browserPayload(link, ID, { API_KEY: SECRET });
+      request.mockReset();
+      request.mockImplementation(async (_m: string, url: string) => {
+        if (url === "/api/cli/collect") {
+          return {
+            requests: [
+              {
+                id: ID,
+                names: ["API_KEY"],
+                context: "staging",
+                createdAt: new Date().toISOString(),
+                expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+                submittedAt: new Date().toISOString(),
+                pulledAt: null,
+              },
+            ],
+          };
+        }
+        if (url === `/api/cli/collect/${ID}/pull`) return sent;
+        if (url === `/api/cli/collect/${ID}/done`) return { ok: true };
+        throw new Error(url);
+      });
+      await collectPullCommand({}, undefined, ["node", "deploy.js"]);
+      expect(writeKey).not.toHaveBeenCalled();
+      expect(upload).not.toHaveBeenCalled();
+      expect(delivered.mock.calls[0]![0]).toEqual({ API_KEY: SECRET });
+      expect(request.mock.calls.map((c) => c[1])).toContain(`/api/cli/collect/${ID}/done`);
+      expect(readCollectEntries()[ID]).toBeUndefined();
     });
   });
 
