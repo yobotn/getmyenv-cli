@@ -97,13 +97,13 @@ jobs:
           name: packs
           path: ${{ runner.temp }}/packs
 
-      - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
+      # This job checks out no code, so there is no package.json for
+      # pnpm/setup to read a version from. It needs only Node and npx.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          runtime: node@24
-          install: false
+          node-version: 24
 
-      # The npm bundled with Node 24 has no `npm stage`, and `npm install -g`
-      # lands outside the PATH that pnpm/setup's Node uses. So every staging
+      # The npm bundled with Node 24 has no `npm stage`, so every staging
       # call runs this exact npm through npx. Pinned, not latest.
       - name: npm with staged publishing
         run: |
