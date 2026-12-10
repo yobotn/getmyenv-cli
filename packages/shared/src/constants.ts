@@ -37,11 +37,10 @@ export const SESSION_IDLE_MS = SESSION_IDLE_DAYS * DAY_MS;
 export const OAUTH_FLOW_TTL_MS = 10 * 60_000;
 
 /** Oldest CLI the API accepts. Older CLIs get "Update: npx getmyenv@latest". */
-export const MIN_CLI_VERSION = "1.5.0";
+export const MIN_CLI_VERSION = "1.7.0";
 /**
- * The first CLI that signs every key share it writes (format 3). The server
- * refuses unsigned shares from this version on, and takes them from older
- * CLIs until MIN_CLI_VERSION reaches it.
+ * The first CLI that signs every key share it writes (format 3). MIN_CLI_VERSION
+ * has reached it, so the server takes only signed shares.
  */
 export const SIGNED_SHARES_CLI_VERSION = "1.7.0";
 /**

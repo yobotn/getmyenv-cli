@@ -9,4 +9,9 @@ describe("vault values are written as version 3 only when every accepted CLI rea
     expect(writesContextValueV3("2.0.0")).toBe(true);
     expect(writesContextValueV3()).toBe(compareVersions(MIN_CLI_VERSION, SIGNED_SHARES_CLI_VERSION) >= 0);
   });
+
+  it("is on: the API accepts only CLIs that sign shares and read version 3", () => {
+    expect(compareVersions(MIN_CLI_VERSION, SIGNED_SHARES_CLI_VERSION)).toBeGreaterThanOrEqual(0);
+    expect(writesContextValueV3()).toBe(true);
+  });
 });

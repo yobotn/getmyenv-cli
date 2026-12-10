@@ -54,7 +54,7 @@ A vault value (payload `version` 3) has this AAD, where `\n` is one newline byte
 getmyenv:v3:secret\n<CONTEXT_ID>\n<KEY_VERSION>\n<NAME>
 ```
 
-`KEY_VERSION` is the context's key version, which goes up each time its key is replaced. A version 3 value cannot be moved to another context or served under an older key. Readers open version 2 and version 3. Clients write version 2 until the oldest CLI the API accepts (`MIN_CLI_VERSION`) is 1.7.0 or later, because older CLIs read version 2 only; from then on they write version 3. The switch is in the client code, not in a server response. Until then a value is bound to its name and its context key only.
+`KEY_VERSION` is the context's key version, which goes up each time its key is replaced. A version 3 value cannot be moved to another context or served under an older key. Readers open version 2 and version 3. Clients write version 3 once the oldest CLI the API accepts (`MIN_CLI_VERSION`) is 1.7.0 or later, because older CLIs read version 2 only. It is 1.7.0, so the dashboard and CLI 1.7.1 and later write version 3. The switch is in the client code, not in a server response: CLI 1.7.0 still writes version 2. A version 2 value is bound to its name and its context key only, until it is written again.
 
 ## Signed key shares
 
@@ -165,8 +165,8 @@ Honest limits of this design:
 - Trust on first use remains. A server that is already compromised before a device first opens a context in format 3 can plant a key then: an unsigned share for an unmarked context is accepted and signed by the device, and a member's device takes the first owner signing key it sees. Compare fingerprints when a dialog or prompt asks.
 - The dashboard checks signatures in JavaScript served by getmyenv, so a compromised server that also serves changed code gets around every check in the browser. The CLI comes from npm, not from the getmyenv server, so a compromised server alone cannot change its checks. It trusts the npm package instead. Pin a version to choose which code runs.
 - A key rotation gives no new key to members whose key the owner has not confirmed since signing started, and drops server tokens made before format 3. Their owner confirms the member again or makes a new token.
-- CLIs older than 1.7.0 still write unsigned shares, which the server accepts from them until `MIN_CLI_VERSION` is 1.7.0. A device that has seen a context signed refuses those shares.
-- Vault values are written bound to their name and context key only (version 2) until every CLI the API accepts reads version 3, which also binds the context id and key version.
+- The server takes only signed shares: `MIN_CLI_VERSION` is 1.7.0, so CLIs that write unsigned shares are refused. Shares written before may be unsigned. A device that has seen a context signed refuses those shares.
+- Values written before version 3, or by CLI 1.7.0, are bound to their name and context key only (version 2) until they are written again. Version 3 also binds the context id and key version.
 - The app that `run` starts gets readable values, and so does anything that can read that process, including an AI agent with a shell on the same machine.
 - A one-time link is a bearer secret until it is opened. Anyone who has the full link first can open it. The PIN exists for that case.
 - An ask link is a bearer secret until values are sent. Anyone who has the full link can send values first, and the asker cannot tell who sent them. `collect pull` shows the names and when they were sent, and in a terminal asks before storing them.
