@@ -7,14 +7,24 @@ const PASSWORD = "fixture vault password 77";
 
 type Reply = { status: number; body: string; headers: http.IncomingHttpHeaders };
 
-/** Plain node:http, so the Host and Origin headers are exactly what the test sets. */
-function request(
+/** The cookie each page gave this test's browser when it was opened. */
+const jar = new Map<string, string>();
+
+/**
+ * Plain node:http, so the Host and Origin headers are exactly what the test sets.
+ * Like a browser, it keeps the page's cookie, and opens the page before its
+ * first post. `cookie: null` is another browser, without the cookie.
+ */
+async function request(
   url: string,
-  opts: { method?: string; host?: string; origin?: string | null; form?: Record<string, string> } = {}
+  opts: { method?: string; host?: string; origin?: string | null; form?: Record<string, string>; cookie?: string | null } = {}
 ): Promise<Reply> {
+  if (opts.cookie === undefined && (opts.method ?? "GET") === "POST" && !jar.has(url)) await request(url);
   const u = new URL(url);
   const body = opts.form ? new URLSearchParams(opts.form).toString() : undefined;
   const headers: Record<string, string> = { Host: opts.host ?? u.host };
+  const cookie = opts.cookie === undefined ? jar.get(url) : opts.cookie;
+  if (cookie) headers.Cookie = cookie;
   if (body !== undefined) headers["Content-Type"] = "application/x-www-form-urlencoded";
   const origin = opts.origin === undefined ? `http://${u.host}` : opts.origin;
   if (origin !== null && (opts.method ?? "GET") === "POST") headers.Origin = origin;
@@ -24,7 +34,11 @@ function request(
       (res) => {
         const chunks: Buffer[] = [];
         res.on("data", (c: Buffer) => chunks.push(c));
-        res.on("end", () => resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString("utf8"), headers: res.headers }));
+        res.on("end", () => {
+          const set = res.headers["set-cookie"]?.[0];
+          if (set && opts.cookie === undefined) jar.set(url, set.split(";")[0]!);
+          resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString("utf8"), headers: res.headers });
+        });
       }
     );
     req.on("error", reject);
@@ -54,6 +68,7 @@ async function start(over: Partial<ValuesPageOpts> = {}) {
 afterEach(() => {
   for (const p of pages) p.close();
   pages = [];
+  jar.clear();
 });
 
 describe("values page", () => {
@@ -137,10 +152,38 @@ describe("values page", () => {
     let now = 1_000;
     const { page, submit } = await start({ now: () => now, ttlMs: 500 });
     now = 2_000;
-    const res = await request(page.url, { method: "POST", form: { "v:CLOUDFLARE_API_TOKEN": VALUE } });
+    const res = await request(page.url, { method: "POST", form: { "v:CLOUDFLARE_API_TOKEN": VALUE }, cookie: null });
     expect(res.status).toBe(410);
     expect(submit).not.toHaveBeenCalled();
     await page.closed;
+  });
+
+  it("works in the first browser that opens it, and in no other", async () => {
+    const { page, submit } = await start();
+    const first = await request(page.url);
+    expect(first.status).toBe(200);
+    const cookie = first.headers["set-cookie"]?.[0] ?? "";
+    expect(cookie).toMatch(/HttpOnly/i);
+    expect(cookie).toMatch(/SameSite=Strict/i);
+    // Another browser, or another user who read the link from a process list.
+    const other = await request(page.url, { cookie: null });
+    expect(other.status).toBe(403);
+    expect(other.body).not.toContain("CLOUDFLARE_API_TOKEN");
+    const form = { "v:CLOUDFLARE_API_TOKEN": VALUE };
+    expect((await request(page.url, { method: "POST", form, cookie: null })).status).toBe(403);
+    expect((await request(page.url, { method: "POST", form, cookie: "gme_vp=guess" })).status).toBe(403);
+    expect(submit).not.toHaveBeenCalled();
+    // The first browser can reload and submit.
+    expect((await request(page.url)).status).toBe(200);
+    expect((await request(page.url, { method: "POST", form })).body).toContain("1 value saved");
+  });
+
+  it("refuses a post before any browser opened the page", async () => {
+    const { page, submit } = await start();
+    const res = await request(page.url, { method: "POST", form: { "v:CLOUDFLARE_API_TOKEN": VALUE }, cookie: null });
+    expect(res.status).toBe(403);
+    expect(submit).not.toHaveBeenCalled();
+    expect((await request(page.url)).status).toBe(200);
   });
 
   it("escapes names and the project name in the page", async () => {

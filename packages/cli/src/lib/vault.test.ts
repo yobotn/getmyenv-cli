@@ -5,13 +5,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   base64ToBytes,
   createUserKeys,
+  encryptContextValue,
+  encryptSecret,
   generateContextKey,
+  serializePayload,
   generateKeypair,
+  joinServerToken,
   openSealedKey,
   sealContextKey,
   sealKeyProof,
+  signingPublicKey,
+  signShare,
   unwrapPrivateKey,
+  verifyShare,
 } from "@getmyenv/crypto";
+import { FACTS, writesContextValueV3 } from "@getmyenv/shared";
 import type { Linked } from "./bootstrap.js";
 import {
   keychainAccount,
@@ -27,7 +35,8 @@ const resolveVaultPassword = vi.fn(async (..._args: unknown[]): Promise<string> 
 });
 vi.mock("./guest-key.js", () => ({ resolveVaultPassword }));
 
-const { VaultKeyMismatch, VaultUnlockFailed, contextKey, forgetUnlockedKeys, writeKey } = await import("./vault.js");
+const { VaultKeyMismatch, VaultUnlockFailed, contextKey, forgetUnlockedKeys, openContextValue, sealValue, writeKey } =
+  await import("./vault.js");
 
 const API_URL = "https://getmyenv.com";
 const PROJECT_ID = "42";
@@ -52,6 +61,7 @@ function sealed(tag: string): VaultContext["sealedKey"] {
 
 function vaultWith(ctx: Partial<VaultContext> & { id: number }, holder: VaultInfo["holder"] = "user"): VaultInfo {
   return {
+    protocol: 3,
     holder,
     publicKey: "pk",
     wrappedPrivateKey: { stub: true } as unknown as VaultInfo["wrappedPrivateKey"],
@@ -74,9 +84,15 @@ function linkedFor(vault: VaultInfo, opts: { isGuest?: boolean } = {}) {
   return { linked, request };
 }
 
-const savedEnv = { CI: process.env.CI, GETMYENV_KEYCHAIN: process.env.GETMYENV_KEYCHAIN };
+const savedEnv = {
+  CI: process.env.CI,
+  GETMYENV_KEYCHAIN: process.env.GETMYENV_KEYCHAIN,
+  GETMYENV_CONFIG_DIR: process.env.GETMYENV_CONFIG_DIR,
+  GETMYENV_TOKEN: process.env.GETMYENV_TOKEN,
+};
 
 beforeEach(() => {
+  process.env.GETMYENV_CONFIG_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "getmyenv-vault-config-"));
   delete process.env.CI;
   delete process.env.GETMYENV_KEYCHAIN;
   setKeyringForTests(memoryKeyring());
@@ -306,8 +322,9 @@ describe("the server cannot choose the key new context keys are sealed to", { ti
   it("sends the opened key proof with a first context key, sealed to our own public key", async () => {
     const user = await createUserKeys(PASSWORD);
     const answer = new Uint8Array(32).fill(9);
-    let share: { contextId: number; sealedKey: NonNullable<VaultContext["sealedKey"]> } | null = null;
+    let share: { contextId: number; sealedKey: NonNullable<VaultContext["sealedKey"]>; signature?: VaultContext["signature"] } | null = null;
     const current = (): VaultInfo => ({
+      protocol: 3,
       holder: "user",
       publicKey: user.publicKey,
       wrappedPrivateKey: user.wrapped,
@@ -319,6 +336,7 @@ describe("the server cannot choose the key new context keys are sealed to", { ti
           protection: "open",
           hasKey: share !== null,
           sealedKey: share?.sealedKey ?? null,
+          signature: share?.signature ?? null,
           keyVersion: 1,
         },
       ],
@@ -327,7 +345,7 @@ describe("the server cannot choose the key new context keys are sealed to", { ti
     const posts: Array<Record<string, unknown>> = [];
     const request = vi.fn(async (method: string, _path: string, body?: unknown) => {
       if (method === "POST") {
-        const b = body as { shares: Array<{ contextId: number; sealedKey: NonNullable<VaultContext["sealedKey"]> }> };
+        const b = body as { shares: Array<{ contextId: number; sealedKey: NonNullable<VaultContext["sealedKey"]>; signature?: VaultContext["signature"] }> };
         posts.push(body as Record<string, unknown>);
         share = b.shares[0]!;
         return { ok: true };
@@ -354,5 +372,175 @@ describe("the server cannot choose the key new context keys are sealed to", { ti
     expect(Array.from(base64ToBytes(post.proof.answer))).toEqual(Array.from(answer));
     const priv = await unwrapPrivateKey(PASSWORD, user.wrapped);
     expect(Array.from(openSealedKey(share!.sealedKey, priv, 402))).toEqual(key);
+    // Signed by our own signing key, for the context's key version.
+    expect(share!.signature?.signerPublicKey).toBe(signingPublicKey(priv));
+    expect(
+      verifyShare({ contextId: 402, keyVersion: 1, recipientPublicKey: user.publicKey, sealedKey: share!.sealedKey }, share!.signature)
+    ).toBe(true);
+  });
+
+  it("does not write a first context key to a server that does not check signatures", async () => {
+    const user = await createUserKeys(PASSWORD);
+    const vault: VaultInfo = {
+      holder: "user",
+      publicKey: user.publicKey,
+      wrappedPrivateKey: user.wrapped,
+      keyProof: { challenge: sealKeyProof(new Uint8Array(32).fill(1), user.publicKey), ticket: "t" },
+      contexts: [{ id: 403, slug: "development", protection: "open", hasKey: false, sealedKey: null, keyVersion: 0 }],
+      claim: null,
+    };
+    const { linked, request } = linkedFor(vault);
+    resolveVaultPassword.mockResolvedValueOnce(PASSWORD);
+    await withTty(async () => {
+      await expect(contextKey(linked, { id: 403, slug: "development", protection: "open" }, { create: true })).rejects.toThrow(
+        FACTS.serverTooOldForSigning
+      );
+    });
+    expect(request.mock.calls.filter(([method]) => method === "POST")).toHaveLength(0);
+  });
+});
+
+// Real keys from a Vault password: slow on a busy machine.
+describe("who may sign a context key share", { timeout: 60_000 }, () => {
+  const PASSWORD = "signer-test-password";
+  const ID = 501;
+
+  async function setup(opts: { member?: boolean; signer?: Uint8Array | null; keyVersion?: number }) {
+    const user = await createUserKeys(PASSWORD);
+    const priv = await unwrapPrivateKey(PASSWORD, user.wrapped);
+    const sealedKey = sealContextKey(generateContextKey(), user.publicKey, ID);
+    const keyVersion = opts.keyVersion ?? 2;
+    const signer = opts.signer === undefined ? priv : opts.signer;
+    const signature = signer
+      ? signShare(signer, { contextId: ID, keyVersion, recipientPublicKey: user.publicKey, sealedKey })
+      : null;
+    const vault: VaultInfo = {
+      protocol: 3,
+      holder: "user",
+      publicKey: user.publicKey,
+      wrappedPrivateKey: user.wrapped,
+      contexts: [{ id: ID, slug: "development", protection: "open", hasKey: true, sealedKey, signature, keyVersion }],
+      claim: null,
+    };
+    const posts: Array<{ path: string; body: unknown }> = [];
+    const request = vi.fn(async (method: string, p: string, body?: unknown) => {
+      if (method === "POST") {
+        posts.push({ path: p, body });
+        return { ok: true };
+      }
+      return vault;
+    });
+    const linked = {
+      who: { isGuest: false, token: { kind: "folder", member: opts.member ?? false }, project: { id: PROJECT_ID } },
+      apiUrl: API_URL,
+      token: "t",
+      client: { request },
+      meta: null,
+    } as unknown as Linked;
+    return { linked, posts, priv, vault };
+  }
+
+  async function open(linked: Linked) {
+    const tty = Object.getOwnPropertyDescriptor(process.stdin, "isTTY");
+    Object.defineProperty(process.stdin, "isTTY", { value: false, configurable: true });
+    process.env.GETMYENV_KEYCHAIN = "0";
+    resolveVaultPassword.mockResolvedValueOnce(PASSWORD);
+    const err = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      return await contextKey(linked, { id: ID, slug: "development", protection: "open" });
+    } finally {
+      forgetUnlockedKeys();
+      err.mockRestore();
+      if (tty) Object.defineProperty(process.stdin, "isTTY", tty);
+      else delete (process.stdin as { isTTY?: boolean }).isTTY;
+    }
+  }
+
+  it("opens its own share signed by its own key", async () => {
+    const { linked } = await setup({});
+    await expect(open(linked)).resolves.toBeInstanceOf(Uint8Array);
+  });
+
+  it("refuses its own share signed by another key, even a valid signature", async () => {
+    const { linked } = await setup({ signer: generateKeypair().privateKey });
+    await expect(open(linked)).rejects.toThrow(FACTS.shareSignerUnknown);
+  });
+
+  it("refuses a signature made for another key version", async () => {
+    const { linked, vault } = await setup({});
+    vault.contexts[0]!.keyVersion = 3;
+    await expect(open(linked)).rejects.toThrow(FACTS.shareSignatureInvalid);
+  });
+
+  it("a member takes the owner's key on first use, then refuses a share signed by any other key", async () => {
+    const owner = generateKeypair().privateKey;
+    const first = await setup({ member: true, signer: owner });
+    await expect(open(first.linked)).resolves.toBeInstanceOf(Uint8Array);
+    const other = generateKeypair().privateKey;
+    const { vault, linked } = first;
+    const c = vault.contexts[0]!;
+    const pub = vault.publicKey!;
+    c.signature = signShare(other, { contextId: ID, keyVersion: c.keyVersion, recipientPublicKey: pub, sealedKey: c.sealedKey! });
+    await expect(open(linked)).rejects.toThrow(FACTS.shareSignerUnknown);
+    c.signature = signShare(owner, { contextId: ID, keyVersion: c.keyVersion, recipientPublicKey: pub, sealedKey: c.sealedKey! });
+    await expect(open(linked)).resolves.toBeInstanceOf(Uint8Array);
+  });
+
+  it("signs an unsigned share once, then refuses an unsigned share for that context", async () => {
+    const { linked, posts, vault, priv } = await setup({ signer: null });
+    await expect(open(linked)).resolves.toBeInstanceOf(Uint8Array);
+    const up = posts.find((p) => p.path === "/api/cli/vault/signatures");
+    const sig = (up?.body as { signatures: Array<{ signature: { signerPublicKey: string } }> }).signatures[0]!;
+    expect(sig.signature.signerPublicKey).toBe(signingPublicKey(priv));
+    // The server now serves it unsigned again (or a planted one): refused.
+    await expect(open(linked)).rejects.toThrow(FACTS.shareUnsigned);
+    expect(vault.contexts[0]!.signature).toBeNull();
+  });
+
+  it("a server token made with the owner's signing key opens only a share that key signed", async () => {
+    const owner = generateKeypair().privateKey;
+    const token = generateKeypair();
+    const sealedKey = sealContextKey(generateContextKey(), token.publicKey, ID);
+    const ctx = { id: ID, slug: "production", protection: "locked" as const, hasKey: true, sealedKey, keyVersion: 4 };
+    const vault: VaultInfo = { protocol: 3, holder: "token", publicKey: null, wrappedPrivateKey: null, contexts: [ctx], claim: null };
+    const linked = {
+      who: { isGuest: false, token: { kind: "server" }, project: { id: PROJECT_ID } },
+      apiUrl: API_URL,
+      token: "t",
+      client: { request: vi.fn(async () => vault) },
+      meta: null,
+    } as unknown as Linked;
+    process.env.GETMYENV_TOKEN = joinServerToken("authpart", token.privateKey, signingPublicKey(owner));
+    const target = { id: ID, slug: "production", protection: "locked" as const };
+    const fields = { contextId: ID, keyVersion: 4, recipientPublicKey: token.publicKey, sealedKey };
+    (ctx as VaultContext).signature = signShare(generateKeypair().privateKey, fields);
+    await expect(contextKey(linked, target)).rejects.toThrow(FACTS.shareSignerUnknown);
+    (ctx as VaultContext).signature = null;
+    await expect(contextKey(linked, target)).rejects.toThrow(FACTS.shareSignatureInvalid);
+    (ctx as VaultContext).signature = signShare(owner, fields);
+    await expect(contextKey(linked, target)).resolves.toBeInstanceOf(Uint8Array);
+    forgetUnlockedKeys();
+  });
+});
+
+describe("vault values bound to their context", () => {
+  it("open version 2 and version 3 values; a version 3 value from another context or key version does not open", async () => {
+    forgetUnlockedKeys();
+    const { linked } = linkedFor(vaultWith({ id: 9, keyVersion: 3 }));
+    const key = generateContextKey();
+    const v3 = serializePayload(encryptContextValue(key, { contextId: 9, keyVersion: 3 }, "API_KEY", "s3"));
+    const v2 = serializePayload(encryptSecret(key, "API_KEY", "s2"));
+    expect(await openContextValue(linked, { id: 9 }, key, "API_KEY", v3)).toBe("s3");
+    expect(await openContextValue(linked, { id: 9 }, key, "API_KEY", v2)).toBe("s2");
+    const moved = serializePayload(encryptContextValue(key, { contextId: 8, keyVersion: 3 }, "API_KEY", "x"));
+    await expect(openContextValue(linked, { id: 9 }, key, "API_KEY", moved)).rejects.toThrow();
+    const old = serializePayload(encryptContextValue(key, { contextId: 9, keyVersion: 2 }, "API_KEY", "x"));
+    await expect(openContextValue(linked, { id: 9 }, key, "API_KEY", old)).rejects.toThrow();
+  });
+
+  it("write version 2 while older CLIs are still accepted, version 3 once MIN_CLI_VERSION reaches the signing release", () => {
+    const key = generateContextKey();
+    const version = JSON.parse(sealValue(key, { contextId: 9, keyVersion: 3 }, "API_KEY", "s")).version;
+    expect(version).toBe(writesContextValueV3() ? 3 : 2);
   });
 });

@@ -363,6 +363,17 @@ describe("receiveCommand", () => {
     expect(out.join("\n")).toContain("STRIPE_KEY");
   });
 
+  it("warns about a name that changes how programs start, like set and import", async () => {
+    const unsafeCipher = serializePayload(encryptSecret(key, "NODE_OPTIONS", SECRET));
+    request.mockImplementation(async () => ({ name: "NODE_OPTIONS", ciphertext: unsafeCipher }));
+    await receiveCommand(link, {});
+    expect(out.join("\n")).toContain("NODE_OPTIONS changes how programs start");
+    out.length = 0;
+    request.mockImplementation(async () => ({ name: "API_KEY", ciphertext }));
+    await receiveCommand(link, { as: "LD_PRELOAD" });
+    expect(out.join("\n")).toContain("LD_PRELOAD changes how programs start");
+  });
+
   it("refuses Read-only contexts before opening the link", async () => {
     protection = "locked";
     await expect(receiveCommand(link, {})).rejects.toThrow("is Read-only");

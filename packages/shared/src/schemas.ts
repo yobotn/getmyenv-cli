@@ -25,13 +25,43 @@ export const variableNameSchema = z
 
 export const otpCodeSchema = z.string().regex(/^\d{6}$/);
 
+/**
+ * C0 and C1 control characters and DEL. A name holding them could move the
+ * cursor, clear the screen or rewrite earlier lines when a terminal prints it.
+ */
+export const CONTROL_CHARS_RE = /[\u0000-\u001f\u007f-\u009f]/;
+/** The same, apart from line breaks and tabs, for text that may span lines. */
+export const CONTROL_CHARS_EXCEPT_LINES_RE = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/;
+export const NO_CONTROL_CHARS_HELP = "Remove control characters.";
+
+/** One line of free text, no control characters. */
+export function plainLineSchema(max: number) {
+  return z.string().max(max).refine((s) => !CONTROL_CHARS_RE.test(s), NO_CONTROL_CHARS_HELP);
+}
+
+/** Free text that may span lines: line breaks and tabs, no other control characters. */
+export function plainTextSchema(max: number) {
+  return z.string().max(max).refine((s) => !CONTROL_CHARS_EXCEPT_LINES_RE.test(s), NO_CONTROL_CHARS_HELP);
+}
+
+export const PROJECT_NAME_MAX = 120;
+export const TOKEN_LABEL_MAX = 80;
+export const MACHINE_LABEL_MAX = 120;
+
+export const projectNameSchema = plainLineSchema(PROJECT_NAME_MAX).pipe(z.string().min(1));
+export const tokenLabelSchema = plainLineSchema(TOKEN_LABEL_MAX).pipe(z.string().min(1));
+
 export const PROJECT_DESCRIPTION_MAX = 200;
 
 /** Empty clears the description. */
-export const projectDescriptionSchema = z.string().trim().max(PROJECT_DESCRIPTION_MAX);
+export const projectDescriptionSchema = z
+  .string()
+  .trim()
+  .max(PROJECT_DESCRIPTION_MAX)
+  .refine((s) => !CONTROL_CHARS_EXCEPT_LINES_RE.test(s), NO_CONTROL_CHARS_HELP);
 
 export const updateProjectSchema = z.object({
-  name: z.string().min(1).max(120).optional(),
+  name: projectNameSchema.optional(),
   description: projectDescriptionSchema.optional(),
 });
 
@@ -224,12 +254,16 @@ export const renameKeySchema = z.object({
 export const keyTagsSchema = z.record(variableNameSchema, keyTagSchema).optional();
 
 /**
- * Machine proof sent with every value read. The signature covers
- * machineProofMessage(projectId, contextSlug, publicKey, timestamp).
+ * Machine proof sent with every value read. Version 2 signs
+ * machineProofMessageV2(projectId, contextSlug, publicKey, timestamp,
+ * tokenHash, label), so a proof cannot be replayed with another token or
+ * label. Without a version it is the older machineProofMessage, accepted
+ * for one CLI release.
  */
 export const machineProofSchema = z.object({
+  version: z.literal(2).optional(),
   publicKey: z.string().min(32).max(200),
-  label: z.string().min(1).max(120),
+  label: plainLineSchema(MACHINE_LABEL_MAX).pipe(z.string().min(1)),
   signature: z.string().min(1).max(400),
   timestamp: z.string().regex(/^\d+$/),
 });
@@ -243,6 +277,25 @@ export function machineProofMessage(
   timestamp: string
 ): string {
   return ["getmyenv", projectId, contextSlug, publicKey, timestamp].join(":");
+}
+
+/** Header that carries a machine proof (base64url JSON) on requests without a body. */
+export const MACHINE_PROOF_HEADER = "X-Getmyenv-Machine";
+
+/**
+ * What a version 2 machine proof signs. tokenHash is the SHA-256 hex of the
+ * bearer token, which the CLI and the server both compute. A JSON array, so a
+ * label with any character cannot shift the other fields.
+ */
+export function machineProofMessageV2(
+  projectId: number | string,
+  contextSlug: string,
+  publicKey: string,
+  timestamp: string,
+  tokenHash: string,
+  label: string
+): string {
+  return JSON.stringify(["getmyenv-machine-v2", String(projectId), contextSlug, publicKey, timestamp, tokenHash, label]);
 }
 
 /** CLI value read: context by slug, plus the machine proof. */
@@ -304,7 +357,8 @@ export const sealedKeySchema = z
 
 export const encryptedSecretPayloadSchema = z
   .object({
-    version: z.literal(2),
+    /** 2: bound to the name. 3: a vault value bound to its context and key version too. */
+    version: z.union([z.literal(2), z.literal(3)]),
     algorithm: z.literal("AES-256-GCM"),
     nonce: base64(16, 16),
     ciphertext: base64(24, MAX_CIPHERTEXT_CHARS),
@@ -349,11 +403,38 @@ export const recoveryRotateSchema = z
   })
   .strict();
 
-/** One sealed context key, by context id. */
+/** An Ed25519 signature (format 3) and the signing public key that made it. */
+export const keySignatureSchema = z
+  .object({
+    signerPublicKey: publicKeySchema,
+    signature: z.string().regex(/^[A-Za-z0-9+/]{86}==$/, "Invalid signature"),
+  })
+  .strict();
+
+/** One sealed context key, by context id. Signed since format 3. */
 export const contextKeyShareSchema = z
   .object({
     contextId: idSchema,
     sealedKey: sealedKeySchema,
+    signature: keySignatureSchema.optional(),
+  })
+  .strict();
+
+/** A holder signs the shares it already holds (format 3). sealedKeyHash: base64 SHA-256 of the canonical sealed key. */
+export const shareSignaturesSchema = z
+  .object({
+    signatures: z
+      .array(
+        z
+          .object({
+            contextId: idSchema,
+            sealedKeyHash: z.string().regex(/^[A-Za-z0-9+/]{43}=$/, "Invalid hash"),
+            signature: keySignatureSchema,
+          })
+          .strict()
+      )
+      .min(1)
+      .max(100),
   })
   .strict();
 

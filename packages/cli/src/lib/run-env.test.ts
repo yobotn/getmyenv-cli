@@ -328,6 +328,50 @@ describe("unsafe env names", () => {
     }
   });
 
+  it("flags package index, home and config folder, and tool config names", () => {
+    for (const name of [
+      "PIP_INDEX_URL",
+      "PIP_EXTRA_INDEX_URL",
+      "pip_config_file",
+      "UV_INDEX_URL",
+      "UV_EXTRA_INDEX_URL",
+      "UV_DEFAULT_INDEX",
+      "HOME",
+      "USERPROFILE",
+      "APPDATA",
+      "LOCALAPPDATA",
+      "XDG_CONFIG_HOME",
+      "XDG_DATA_HOME",
+      "XDG_CACHE_HOME",
+      "SYSTEMROOT",
+      "windir",
+      "PSModulePath",
+      "CLASSPATH",
+      "JAVA_HOME",
+      "MAVEN_OPTS",
+      "GRADLE_OPTS",
+      "GRADLE_USER_HOME",
+      "GEM_HOME",
+      "GEM_PATH",
+      "BUNDLE_GEMFILE",
+      "CARGO_HOME",
+      "GOENV",
+      "GOPATH",
+      "YARN_RC_FILENAME",
+      "COREPACK_NPM_REGISTRY",
+      "CURL_HOME",
+      "WGETRC",
+      "SSL_CERT_FILE",
+      "SSL_CERT_DIR",
+      "REQUESTS_CA_BUNDLE",
+      "CURL_CA_BUNDLE",
+    ]) {
+      expect(isUnsafeEnvName(name), name).toBe(true);
+    }
+    // libuv's thread pool size starts nothing.
+    expect(isUnsafeEnvName("UV_THREADPOOL_SIZE")).toBe(false);
+  });
+
   it("keeps common app names allowed", () => {
     for (const name of [
       "PORT",

@@ -3,6 +3,8 @@ import {
   KNOWN_KEYS,
   KNOWN_KEY_CATEGORIES,
   compileHintPattern,
+  HINT_VALUE_MAX_CHARS,
+  testHintPattern,
   createKnownKeyIndex,
   guessKnownKeyFromValue,
   knownKeyEntrySchema,
@@ -97,6 +99,41 @@ describe("hint patterns", () => {
     expect(compileHintPattern("/(abc/").ok).toBe(false);
     expect(compileHintPattern("/^(a+)+$/").ok).toBe(false);
     expect(compileHintPattern("").ok).toBe(false);
+  });
+
+  it("refuses a repeated group with alternation or a repeat inside, which can take minutes", () => {
+    for (const p of [
+      "/^(a|a)*$/",
+      "^(a|ab)+$",
+      "/^(?:x|x){30}$/",
+      "/^(a|b|ab)*c$/i",
+      "/^(a?){25}a{25}$/",
+      "/^((ab)*)+$/",
+      "/^(\\w+\\s?)*$/",
+      "/^(a)\\1+$/",
+      "/^((a|a))*$/",
+      "/^(?:(?:a|a))*$/",
+      "/^(x(?:a|a)y)+$/",
+    ]) {
+      expect(compileHintPattern(p).ok, p).toBe(false);
+    }
+  });
+
+  it("keeps alternation in a group that is not repeated, and plain repeated groups", () => {
+    for (const p of ["/^(sk|pk)_(live|test)_[A-Za-z0-9]{24,}$/", "/^(?:ghp|gho)_[A-Za-z0-9]{36}$/", "/^(ab)+$/", "/^(foo|bar)?baz$/"]) {
+      expect(compileHintPattern(p).ok, p).toBe(true);
+    }
+  });
+
+  it("refuses more than two wide repeats, and every accepted pattern stays fast at the value limit", () => {
+    expect(compileHintPattern("/^\\w*\\w*\\w*!$/").ok).toBe(false);
+    expect(compileHintPattern("/^\\w{1,500}\\w{1,500}\\w{1,500}!$/").ok).toBe(false);
+    const worst = compileHintPattern("/^\\w*\\w*!$/");
+    expect(worst.ok).toBe(true);
+    if (!worst.ok) return;
+    const start = Date.now();
+    testHintPattern(worst.re, "a".repeat(HINT_VALUE_MAX_CHARS));
+    expect(Date.now() - start).toBeLessThan(250);
   });
 });
 

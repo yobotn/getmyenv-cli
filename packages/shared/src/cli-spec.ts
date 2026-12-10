@@ -510,7 +510,7 @@ export const CLI_ENV_VARS: CliEnvVar[] = [
   { name: "GETMYENV_MACHINE_LABEL", description: "Name shown for this machine in access requests" },
   {
     name: "GETMYENV_PUSH_API_URL",
-    description: "Vercel, Netlify or Cloudflare API base URL, for tests (https, or http://localhost)",
+    description: "Vercel, Netlify or Cloudflare API base URL, for tests (localhost or 127.0.0.1 only)",
   },
 ];
 

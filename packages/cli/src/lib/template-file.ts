@@ -9,7 +9,7 @@ import {
   type TemplateFile,
 } from "@getmyenv/shared";
 import type { Linked } from "./bootstrap.js";
-import { getLocalDir } from "./fs.js";
+import { assertFileTarget, getLocalDir } from "./fs.js";
 
 /**
  * `.getmyenv/template.json`, committed: the project's variable names, never
@@ -83,7 +83,9 @@ export function syncTemplateFile(
 
   const file = templateFilePath(cwd);
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, serializeTemplateFile(merged));
+  // Checked again right before writing: never through a symlink.
+  const stat = assertFileTarget(file);
+  fs.writeFileSync(file, serializeTemplateFile(merged), { flag: stat ? "w" : "wx" });
   return "written";
 }
 

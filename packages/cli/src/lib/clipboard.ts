@@ -1,8 +1,9 @@
 import { spawnSync } from "node:child_process";
+import { systemTool } from "./system-command.js";
 
 /** The commands that print the clipboard, in the order tried, for this platform. */
 export function clipboardCommands(platform: NodeJS.Platform = process.platform): Array<[string, string[]]> {
-  if (platform === "win32") return [["powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "Get-Clipboard -Raw"]]];
+  if (platform === "win32") return [[systemTool("powershell", platform), ["-NoProfile", "-NonInteractive", "-Command", "Get-Clipboard -Raw"]]];
   if (platform === "darwin") return [["pbpaste", []]];
   return [
     ["wl-paste", ["--no-newline"]],

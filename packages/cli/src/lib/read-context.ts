@@ -1,9 +1,9 @@
-import { decryptSecret, parsePayload, type SealedKey } from "@getmyenv/crypto";
+import type { SealedKey } from "@getmyenv/crypto";
 import type { ContextInfo } from "./api.js";
 import type { Linked } from "./bootstrap.js";
 import { resolveValues, type ResolveOk, type ResolvePurpose } from "./resolve.js";
 import { assertVariableNames, type MissingKey } from "./run-env.js";
-import { contextKey, type KeyOpts } from "./vault.js";
+import { contextKey, openContextValue, type KeyOpts } from "./vault.js";
 
 export type ContextData = {
   sealedKey: SealedKey | null;
@@ -30,7 +30,7 @@ export async function decryptContext(
   if (data.values.length === 0) return { values, missing: data.missing, key: null };
   const key = await contextKey(linked, { ...ctx, sealedKey: data.sealedKey }, keyOpts);
   for (const v of data.values) {
-    values[v.name] = decryptSecret(key, v.name, parsePayload(v.ciphertext));
+    values[v.name] = await openContextValue(linked, ctx, key, v.name, v.ciphertext);
   }
   return { values, missing: data.missing, key };
 }

@@ -1,7 +1,7 @@
 import { pcErr as pc } from "./colors.js";
 import fs from "node:fs";
 import path from "node:path";
-import { GUEST_ACTIVE_DAYS, GUEST_GRACE_MS, TEMPLATE_FILE, TOKEN_ENDED_CODE } from "@getmyenv/shared";
+import { cliWhoamiSchema, GUEST_ACTIVE_DAYS, GUEST_GRACE_MS, TEMPLATE_FILE, TOKEN_ENDED_CODE } from "@getmyenv/shared";
 import {
   ensureGitignoreHasEnv,
   getLocalDir,
@@ -18,6 +18,7 @@ import {
   type WhoamiResponse,
 } from "./api.js";
 import { assertTokenNotCommitted } from "./credentials.js";
+import { plainLine } from "./terminal-text.js";
 
 export type Linked = {
   who: WhoamiResponse;
@@ -87,9 +88,27 @@ export function claimedGuestMessage(message: string, hasClaimFile: boolean): str
   return `${message.replace(CLAIMED_NEXT_STEP, "")} Finish the claim in this folder: npx getmyenv claim`;
 }
 
+/** Check whoami's shape before use: its project id names files on this machine. */
+export function parseWhoami(body: unknown): WhoamiResponse {
+  const parsed = cliWhoamiSchema.safeParse(body);
+  if (!parsed.success) throw new Error("The server sent an unexpected answer about this token. Check the API URL, or update the CLI.");
+  const who = parsed.data as unknown as WhoamiResponse;
+  // Names are printed by most commands: never with control characters.
+  return {
+    ...who,
+    project: { ...who.project, name: plainLine(who.project.name) },
+    token: { ...who.token, label: who.token.label === null ? null : plainLine(who.token.label) },
+    user: who.user ? { ...who.user, email: plainLine(who.user.email) } : null,
+    contexts: who.contexts.map((c) => ({ ...c, name: plainLine(c.name), slug: plainLine(c.slug) })),
+    keys: who.keys.map((k) => ({ ...k, name: plainLine(k.name) })),
+    ...(who.rotationNeeded ? { rotationNeeded: who.rotationNeeded.map(plainLine) } : {}),
+  };
+}
+
 export async function fetchWhoami(client: ApiClient): Promise<WhoamiResponse> {
+  let body: unknown;
   try {
-    return await client.request<WhoamiResponse>("GET", "/api/cli/whoami");
+    body = await client.request<unknown>("GET", "/api/cli/whoami");
   } catch (err) {
     if (err instanceof ApiError && err.status === 410) {
       throw new Error(claimedGuestMessage(err.message, readClaimFile() !== null));
@@ -106,6 +125,7 @@ export async function fetchWhoami(client: ApiClient): Promise<WhoamiResponse> {
     }
     throw err;
   }
+  return parseWhoami(body);
 }
 
 /**

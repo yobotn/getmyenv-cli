@@ -13,6 +13,9 @@ import {
   slugify,
 } from "@getmyenv/shared";
 import { restrictToOwner } from "./private-file.js";
+import { gitCommand } from "./system-command.js";
+import { assertLocalFileNotCommitted } from "./credentials.js";
+import { plainLine } from "./terminal-text.js";
 
 /**
  * `.getmyenv/project.json`, committed so a clone knows its project.
@@ -28,29 +31,92 @@ export type ProjectMeta = {
 
 const SLUG_RE = CONTEXT_SLUG_RE;
 
+function samePath(a: string, b: string): boolean {
+  return process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;
+}
+
+function withReal(dir: string): string[] {
+  const resolved = path.resolve(dir);
+  try {
+    const real = fs.realpathSync.native(resolved);
+    return real === resolved ? [resolved] : [resolved, real];
+  } catch {
+    return [resolved];
+  }
+}
+
+/**
+ * Folders where other users of this machine can create files: a drive or
+ * filesystem root and the system temp folders. A `.getmyenv` there may be
+ * planted, so it is never used.
+ */
+export function isSharedFolder(dir: string): boolean {
+  const forms = withReal(dir);
+  if (forms.some((d) => path.dirname(d) === d)) return true;
+  const temps = [os.tmpdir(), ...(process.platform === "win32" ? [] : ["/tmp", "/var/tmp", "/dev/shm"])].flatMap(withReal);
+  return forms.some((d) => temps.some((t) => samePath(d, t)));
+}
+
+function hasLinkedFiles(local: string): boolean {
+  return (
+    fs.existsSync(path.join(local, "project.json")) ||
+    fs.existsSync(path.join(local, "token.json")) ||
+    fs.existsSync(path.join(local, "template.json"))
+  );
+}
+
 /**
  * Nearest folder at or above cwd with a linked `.getmyenv/`, so commands work
- * from subfolders. Stops at a git repo root. Falls back to cwd.
+ * from subfolders. Stops at a git repo root, and never goes up into the home
+ * folder or uses a shared folder (a root or the temp folder). Falls back to cwd.
  */
 export function getProjectRoot(cwd = process.cwd()): string {
-  let dir = path.resolve(cwd);
+  const start = path.resolve(cwd);
+  const homes = withReal(os.homedir());
+  let dir = start;
   for (;;) {
-    const local = path.join(dir, LOCAL_DIR);
-    if (
-      fs.existsSync(path.join(local, "project.json")) ||
-      fs.existsSync(path.join(local, "token.json")) ||
-      fs.existsSync(path.join(local, "template.json"))
-    ) {
-      return dir;
-    }
+    const above = dir !== start;
+    // From a subfolder, home is the limit: a .getmyenv there is not this project's.
+    if (above && homes.some((h) => samePath(h, dir))) return start;
+    if (hasLinkedFiles(path.join(dir, LOCAL_DIR))) return isSharedFolder(dir) ? start : dir;
     const parent = path.dirname(dir);
-    if (parent === dir || fs.existsSync(path.join(dir, ".git"))) return path.resolve(cwd);
+    if (parent === dir || fs.existsSync(path.join(dir, ".git"))) return start;
     dir = parent;
   }
 }
 
+/**
+ * The folder's `.getmyenv`. Refused when it sits in a shared folder, is a
+ * symlink or junction, or (macOS, Linux) belongs to another user or other
+ * users can write to it: its token.json or claim.json could be someone else's.
+ */
 export function getLocalDir(cwd = process.cwd()): string {
-  return path.join(getProjectRoot(cwd), LOCAL_DIR);
+  const root = getProjectRoot(cwd);
+  const local = path.join(root, LOCAL_DIR);
+  const stat = fs.lstatSync(local, { throwIfNoEntry: false });
+  if (!stat) return local;
+  if (isSharedFolder(root)) {
+    throw new Error(
+      `Refusing ${local}: other users of this machine can create files in ${root}. Run getmyenv in your project folder.`
+    );
+  }
+  if (stat.isSymbolicLink()) throw new Error(`${local} is a symlink or junction. Refusing to use it.`);
+  if (!stat.isDirectory()) throw new Error(`${local} is not a folder. Move it away, then run again.`);
+  assertOwnedByMe(local, stat);
+  return local;
+}
+
+/** macOS and Linux: the folder is this user's, and no other user can write to it. */
+export function assertOwnedByMe(dir: string, stat: fs.Stats): void {
+  if (process.platform === "win32" || typeof process.getuid !== "function") return;
+  if (stat.uid !== process.getuid()) {
+    throw new Error(`${dir} belongs to another user. Refusing to use it.`);
+  }
+  // Group write is fine for this user's own group (umask 002), never for another group or everyone.
+  const groupWrite = (stat.mode & 0o020) !== 0 && stat.gid !== process.getgid?.();
+  if ((stat.mode & 0o002) !== 0 || groupWrite) {
+    throw new Error(`${dir} is a folder other users can write to. Refusing to use it. Fix it: chmod go-w ${dir}`);
+  }
 }
 
 /** Text of a file as UTF-8, without a byte order mark (Notepad and PowerShell 5.1 add one). */
@@ -88,8 +154,9 @@ export function readProjectMeta(cwd = process.cwd()): ProjectMeta | null {
     ...(typeof d.projectId === "string" && d.projectId
       ? { projectId: d.projectId }
       : {}),
-    ...(typeof d.projectName === "string" && d.projectName.trim()
-      ? { projectName: d.projectName.trim() }
+    // project.json is committed: its name is printed without control characters.
+    ...(typeof d.projectName === "string" && plainLine(d.projectName).trim()
+      ? { projectName: plainLine(d.projectName).trim() }
       : {}),
     ...(context ? { context } : {}),
   };
@@ -107,11 +174,10 @@ export function writeProjectMeta(meta: ProjectMeta, cwd = process.cwd()): void {
       ? { context: meta.context }
       : {}),
   };
-  fs.writeFileSync(
-    path.join(dir, "project.json"),
-    JSON.stringify(payload, null, 2) + "\n",
-    { mode: 0o600 }
-  );
+  // Never through a symlink: it could point anywhere.
+  const file = path.join(dir, "project.json");
+  const stat = assertFileTarget(file);
+  fs.writeFileSync(file, JSON.stringify(payload, null, 2) + "\n", { mode: 0o600, flag: stat ? "w" : "wx" });
 }
 
 /**
@@ -162,6 +228,11 @@ export function getConfigDir(): string {
     process.env.GETMYENV_CONFIG_DIR?.trim() ||
     path.join(os.homedir(), ".config", "getmyenv");
   fs.mkdirSync(base, { recursive: true, mode: 0o700 });
+  // It holds machine keys and the servers and guest projects this user confirmed.
+  const stat = fs.lstatSync(base);
+  if (stat.isSymbolicLink()) throw new Error(`${base} is a symlink or junction. Refusing to use it as the getmyenv config folder.`);
+  if (!stat.isDirectory()) throw new Error(`${base} is not a folder.`);
+  assertOwnedByMe(base, stat);
   return base;
 }
 
@@ -348,10 +419,12 @@ function writeGitignore(gi: string, content: string): void {
  */
 export function warnIfNotIgnored(root: string, files: string[]): string[] {
   const notIgnored: string[] = [];
+  const git = gitCommand(root);
+  if (!git) return [];
   for (const file of files) {
     let res;
     try {
-      res = spawnSync("git", ["check-ignore", "-q", "--no-index", "--", file], {
+      res = spawnSync(git, ["check-ignore", "-q", "--no-index", "--", file], {
         cwd: root,
         stdio: "ignore",
         timeout: 5000,
@@ -402,6 +475,8 @@ export function claimFilePath(cwd = process.cwd()): string {
 export function readClaimFile(cwd = process.cwd()): ClaimFile | null {
   const file = claimFilePath(cwd);
   if (!fs.existsSync(file)) return null;
+  // A committed claim.json holds a passphrase someone else also has.
+  assertLocalFileNotCommitted(file, "claim.json", cwd);
   try {
     const raw = JSON.parse(readTextFile(file)) as Partial<ClaimFile>;
     if (

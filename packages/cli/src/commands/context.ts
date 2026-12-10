@@ -1,11 +1,11 @@
 import { pc } from "../lib/colors.js";
-import { decryptSecret, parsePayload, type SealedKey } from "@getmyenv/crypto";
+import type { SealedKey } from "@getmyenv/crypto";
 import { readProjectMeta, writeProjectMeta } from "../lib/fs.js";
 import type { ContextInfo } from "../lib/api.js";
 import { ensureTokenAndLink, type Linked } from "../lib/bootstrap.js";
 import { defaultContextSlug, findContext } from "../lib/context.js";
 import { uploadValues } from "../lib/upload.js";
-import { contextKey } from "../lib/vault.js";
+import { contextKey, openContextValue } from "../lib/vault.js";
 
 type Opts = { apiUrl?: string };
 
@@ -64,9 +64,8 @@ async function copyValues(linked: Linked, source: ContextInfo, target: ContextIn
   }>("GET", `/api/cli/values?context=${encodeURIComponent(source.slug)}`);
   if (data.values.length === 0) return 0;
   const key = await contextKey(linked, { ...source, sealedKey: data.sealedKey });
-  const pairs = Object.fromEntries(
-    data.values.map((v) => [v.name, decryptSecret(key, v.name, parsePayload(v.ciphertext))])
-  );
+  const pairs: Record<string, string> = {};
+  for (const v of data.values) pairs[v.name] = await openContextValue(linked, source, key, v.name, v.ciphertext);
   const res = await uploadValues({ linked, context: target, pairs });
   return res.set.length;
 }

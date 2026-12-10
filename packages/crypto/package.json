@@ -49,10 +49,10 @@
     "access": "public"
   },
   "dependencies": {
-    "@noble/ciphers": "^2.4.0",
-    "@noble/curves": "^2.4.0",
-    "@noble/hashes": "^2.4.0",
-    "hash-wasm": "^4.13.0"
+    "@noble/ciphers": "2.4.0",
+    "@noble/curves": "2.4.0",
+    "@noble/hashes": "2.4.0",
+    "hash-wasm": "4.13.0"
   },
   "devDependencies": {
     "@types/node": "^24.19.0",

@@ -4,6 +4,8 @@ import { finished } from "node:stream/promises";
 import { pcErr as pc } from "./colors.js";
 import { MaskStream, maskLabel, valuesToMask } from "./mask-output.js";
 import { isWindowsBatch, signalExitCode, windowsCommandLine } from "./run-env.js";
+import { systemTool } from "./system-command.js";
+import { formatDotenvValue } from "@getmyenv/shared";
 
 /** Status lines go to stderr so the child's stdout stays clean for pipes. */
 const log = (line = "") => console.error(line);
@@ -26,7 +28,7 @@ export function streamsToMask(
 function stopChild(pid: number | undefined, sig: NodeJS.Signals, kill: () => void): void {
   if (process.platform === "win32" && pid) {
     try {
-      spawnSync("taskkill", ["/pid", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
+      spawnSync(systemTool("taskkill"), ["/pid", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
       return;
     } catch {
       /* fall back to kill */
@@ -39,14 +41,10 @@ function stopChild(pid: number | undefined, sig: NodeJS.Signals, kill: () => voi
   }
 }
 
-/** One dotenv line per value. Values with spaces, quotes, # or line breaks are double-quoted. */
+/** One dotenv line per value, quoted as `export` writes them: never code for a shell. */
 export function dotenvLines(values: Record<string, string>): string {
   const lines: string[] = [];
-  for (const [name, value] of Object.entries(values)) {
-    const plain = /^[^\s"'`#\\$]*$/.test(value);
-    const quoted = `"${value.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\r/g, "\\r").replace(/\n/g, "\\n")}"`;
-    lines.push(`${name}=${plain ? value : quoted}`);
-  }
+  for (const [name, value] of Object.entries(values)) lines.push(`${name}=${formatDotenvValue(value)}`);
   return lines.length > 0 ? `${lines.join("\n")}\n` : "";
 }
 
@@ -96,7 +94,8 @@ export async function spawnChild(input: SpawnChildInput): Promise<number> {
       ? spawn(windowsCommandLine(input.childArgs, { batch: isWindowsBatch(cmd!, input.env) }), {
           env: input.env,
           stdio,
-          shell: true,
+          // cmd.exe by full path: a bare name is looked up in the current folder first.
+          shell: systemTool("cmd"),
         })
       : spawn(cmd!, args, { env: input.env, stdio });
   if (child.stdin && input.stdinText !== undefined) {

@@ -179,19 +179,19 @@ importers:
         specifier: workspace:*
         version: link:../shared
       '@napi-rs/keyring':
-        specifier: ^2.1.2
+        specifier: 2.1.2
         version: 2.1.2
       commander:
-        specifier: ^15.1.0
+        specifier: 15.1.0
         version: 15.1.0
       dotenv:
-        specifier: ^18.0.10
+        specifier: 18.0.10
         version: 18.0.10
       picocolors:
-        specifier: ^1.1.1
+        specifier: 1.1.1
         version: 1.1.1
       smol-toml:
-        specifier: ^1.9.1
+        specifier: 1.9.1
         version: 1.9.1
     devDependencies:
       '@types/node':
@@ -207,16 +207,16 @@ importers:
   packages/crypto:
     dependencies:
       '@noble/ciphers':
-        specifier: ^2.4.0
-        version: 2.5.0
+        specifier: 2.4.0
+        version: 2.4.0
       '@noble/curves':
-        specifier: ^2.4.0
-        version: 2.5.0
+        specifier: 2.4.0
+        version: 2.4.0
       '@noble/hashes':
-        specifier: ^2.4.0
-        version: 2.5.0
+        specifier: 2.4.0
+        version: 2.4.0
       hash-wasm:
-        specifier: ^4.13.0
+        specifier: 4.13.0
         version: 4.13.0
     devDependencies:
       '@types/node':
@@ -232,10 +232,10 @@ importers:
   packages/shared:
     dependencies:
       safe-regex2:
-        specifier: ^5.1.2
+        specifier: 5.1.2
         version: 5.1.2
       zod:
-        specifier: ^4.6.7
+        specifier: 4.6.7
         version: 4.6.7
     devDependencies:
       '@types/node':
@@ -341,16 +341,16 @@ packages:
     resolution: {integrity: sha512-9i1SR6tYeQ3o1beLeVMxhN6Fq513m9TZlTs+46+4JgvSNkaFoW9S4WrpV5MjzE+0CzVoC+dZ4RfZDIgW6+afnQ==}
     engines: {node: '>= 10'}
 
-  '@noble/ciphers@2.5.0':
-    resolution: {integrity: sha512-8GB6VZwFrAex77/Mu3UBHhoTKxod8lc0yXxoGyhhyp9uXDLBVE4LoIQCJyOcQInmU7s7GcT0jqa3Vm7aTu7Xww==}
+  '@noble/ciphers@2.4.0':
+    resolution: {integrity: sha512-AnjFn0Jv92laAkvMrghlFZq4qQCIN/4DxFV/eooqtC2YTjB7kBeLMS2T9KJX4Dn+ZVXLOwK0lSgqDtx9gvxtiw==}
     engines: {node: '>= 20.19.0'}
 
-  '@noble/curves@2.5.0':
-    resolution: {integrity: sha512-5PmvPl+TYtKIANX9oGbLxmwjRI2LDwO4jtu5KdHZxm+jVKpRcs8BGlBj3kZjIPkYnVMyEzEzdSXHtsuhcMuidQ==}
+  '@noble/curves@2.4.0':
+    resolution: {integrity: sha512-P4/62zrgfH33CneE3Dn4WhJVA22YUU0eR51wKIan4NVRvwsA0YnPTwWGpNbpuacSujmSFLvyzpyuR30+fbq2Ew==}
     engines: {node: '>= 20.19.0'}
 
-  '@noble/hashes@2.5.0':
-    resolution: {integrity: sha512-SJV8dKyHXdSX3YveupF9LGoP5fzCZVsB0uC9m30zc0b3/K6yElQq4VKAaCnw06yr2/sznoE7FrBBFRVtiUi7nA==}
+  '@noble/hashes@2.4.0':
+    resolution: {integrity: sha512-X5XaVWZIBCT7HHZGm5I7ZQXDwLG+bGXuSrMQAW+7Zvl87h1kmc1ZB1VSRJcpUfoUrGQp4Fkoxm5kZ+Ms+aW+eA==}
     engines: {node: '>= 20.19.0'}
 
   '@oxc-project/types@0.161.0':
@@ -457,8 +457,8 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@rolldown/pluginutils@1.1.1':
-    resolution: {integrity: sha512-glFIJDvLNDtJhT9qrMFWLPbvS+skxgt4L0K8Ei2YtnhPysAJnsI7nyxSJxKj4ADeKX0OLjC4ntRkwpLOoS3rwA==}
+  '@rolldown/pluginutils@1.1.2':
+    resolution: {integrity: sha512-9r1cDtD0TxNBF9lVoW3Xj29xy+K+6581w4SN++wpqCDp+PG7i6hL1iU6H3pxy0ULkApALahn4s8uvN/AsKAIWA==}
 
   '@types/chai@5.2.3':
     resolution: {integrity: sha512-Mw558oeA9fFbv65/y4mHtXDs9bPnFMZAL/jxdPFUpOHHIXX91mcgEHbS5Lahr+pwZFR8A7GQleRWeI6cGFC2UA==}
@@ -955,13 +955,13 @@ snapshots:
       '@napi-rs/keyring-win32-ia32-msvc': 2.1.2
       '@napi-rs/keyring-win32-x64-msvc': 2.1.2
 
-  '@noble/ciphers@2.5.0': {}
+  '@noble/ciphers@2.4.0': {}
 
-  '@noble/curves@2.5.0':
+  '@noble/curves@2.4.0':
     dependencies:
-      '@noble/hashes': 2.5.0
+      '@noble/hashes': 2.4.0
 
-  '@noble/hashes@2.5.0': {}
+  '@noble/hashes@2.4.0': {}
 
   '@oxc-project/types@0.161.0': {}
 
@@ -1015,7 +1015,7 @@ snapshots:
   '@rolldown/binding-win32-x64-msvc@1.4.0':
     optional: true
 
-  '@rolldown/pluginutils@1.1.1': {}
+  '@rolldown/pluginutils@1.1.2': {}
 
   '@types/chai@5.2.3':
     dependencies:
@@ -1203,7 +1203,7 @@ snapshots:
   rolldown@1.4.0:
     dependencies:
       '@oxc-project/types': 0.161.0
-      '@rolldown/pluginutils': 1.1.1
+      '@rolldown/pluginutils': 1.1.2
     optionalDependencies:
       '@rolldown/binding-android-arm-eabi': 1.4.0
       '@rolldown/binding-android-arm64': 1.4.0

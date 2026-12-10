@@ -7,7 +7,13 @@ name: Publish to npm
 # each version to this commit.
 #
 # Run it from the Actions tab (Run workflow) after the sync commit for a new
-# version lands on main. A version already on npm is skipped.
+# version lands on main. A version already on npm with the same contents
+# (same integrity) is skipped; with other contents the run fails: bump the
+# version.
+#
+# Two jobs. `build` installs, builds, tests and packs with no OIDC token.
+# `publish` alone can mint the token: it runs no install and no repo code,
+# only the pinned npm on the tarballs `build` made.
 #
 # CI can only stage a version. It goes live when a maintainer approves it with
 # 2FA: `npm stage list`, then `npm stage approve <stage-id>`, in order shared,
@@ -29,14 +35,18 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  publish:
+  build:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    environment: npm
     permissions:
       contents: read
-      id-token: write
     steps:
+      - name: Only from main
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "Publish runs from main only."
+          exit 1
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -46,11 +56,51 @@ jobs:
           runtime: node@24
           install: false
 
-      - name: Only from main
-        if: github.ref != 'refs/heads/main'
+      - run: pnpm install --frozen-lockfile
+
+      - name: Build, test and smoke test
+        run: pnpm check
+
+      - run: pnpm audit --prod --audit-level=high
+
+      - name: Pack
         run: |
-          echo "Publish runs from main only."
-          exit 1
+          set -euo pipefail
+          out="$RUNNER_TEMP/packs"
+          mkdir -p "$out"
+          # pnpm pack turns workspace:* into real versions.
+          for pkg in shared crypto cli; do
+            rm -rf "$RUNNER_TEMP/one" && mkdir -p "$RUNNER_TEMP/one"
+            (cd "packages/$pkg" && pnpm pack --pack-destination "$RUNNER_TEMP/one" >/dev/null)
+            mv "$RUNNER_TEMP/one"/*.tgz "$out/$pkg.tgz"
+          done
+          for t in "$out"/*.tgz; do echo "Contents of $(basename "$t"):"; tar -tzf "$t"; done
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packs
+          path: ${{ runner.temp }}/packs
+          retention-days: 1
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packs
+          path: ${{ runner.temp }}/packs
+
+      - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
+        with:
+          runtime: node@24
+          install: false
 
       # The npm bundled with Node 24 has no `npm stage`, and `npm install -g`
       # lands outside the PATH that pnpm/setup's Node uses. So every staging
@@ -61,39 +111,33 @@ jobs:
           npx --yes npm@11.21.2 --version
           npx --yes npm@11.21.2 stage --help > /dev/null
 
-      - run: pnpm install --frozen-lockfile
-
-      - name: Build, test and smoke test
-        run: pnpm check
-
-      - run: pnpm audit --prod --audit-level=high
-
-      - name: Pack and publish
+      - name: Stage
         env:
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
           set -euo pipefail
-          out="$RUNNER_TEMP/packs"
-          mkdir -p "$out"
-          # Order matters: the CLI depends on the exact shared and crypto versions.
-          for dir in packages/shared packages/crypto packages/cli; do
-            name=$(node -p "require('./$dir/package.json').name")
-            version=$(node -p "require('./$dir/package.json').version")
-            if npm view "$name@$version" version >/dev/null 2>&1; then
-              echo "Skip $name@$version: already on npm."
-              continue
-            fi
-            # pnpm pack turns workspace:* into real versions.
-            rm -f "$out"/*.tgz
-            (cd "$dir" && pnpm pack --pack-destination "$out" >/dev/null)
-            tgz=$(ls "$out"/*.tgz)
-            echo "Contents of $name@$version:"
-            tar -tzf "$tgz"
+          # Order matters: the CLI depends on the exact shared and crypto
+          # versions.
+          for pkg in shared crypto cli; do
             # npm stage publish packs the current folder, so stage from the
-            # unpacked pnpm tarball, where workspace:* is already a version.
-            work="$RUNNER_TEMP/stage-$(basename "$dir")"
+            # unpacked tarball, where workspace:* is already a version.
+            work="$RUNNER_TEMP/stage-$pkg"
             rm -rf "$work" && mkdir -p "$work"
-            tar -xzf "$tgz" -C "$work"
+            tar -xzf "$RUNNER_TEMP/packs/$pkg.tgz" -C "$work"
+            cd "$work/package"
+            name=$(npm pkg get name | tr -d '"')
+            version=$(npm pkg get version | tr -d '"')
+            local_integrity=$($STAGE_NPM pack --dry-run --json | grep -o '"integrity": *"[^"]*"' | head -1 | sed 's/.*"\(sha512-[^"]*\)"/\1/')
+            remote_integrity=$(npm view "$name@$version" dist.integrity 2>/dev/null || true)
+            cd "$GITHUB_WORKSPACE"
+            if [ -n "$remote_integrity" ]; then
+              if [ "$remote_integrity" = "$local_integrity" ]; then
+                echo "Skip $name@$version: already on npm with the same contents."
+                continue
+              fi
+              echo "$name@$version is already on npm with different contents. Bump the version."
+              exit 1
+            fi
             if [ "$DRY_RUN" = "true" ]; then
               # Runs the real command with --dry-run: nothing is sent to npm.
               (cd "$work/package" && $STAGE_NPM stage publish --access public --dry-run)

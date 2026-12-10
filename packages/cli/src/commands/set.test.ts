@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { invalidNameMessage, looksLikeSecret, parseExpires, unsetNoChangeLines } from "./set.js";
+import { argvValueWarning, noTerminalValueMessage, invalidNameMessage, looksLikeSecret, parseExpires, unsetNoChangeLines } from "./set.js";
 
 describe("parseExpires", () => {
   const now = new Date("2026-10-10T12:00:00Z");
@@ -79,5 +79,24 @@ describe("looksLikeSecret", () => {
   it("an invalid name with a key prefix is never echoed", () => {
     const short = ["sk", "test", "abcdefgh"].join("_");
     expect(invalidNameMessage(short)).not.toContain(short);
+  });
+});
+
+describe("values on the command line", () => {
+  it("warns in a terminal that KEY=VALUE stays in shell history, and suggests the prompt or --stdin", () => {
+    const line = argvValueWarning([{ name: "API_KEY", value: "sk_test_VALUE_123" }], true)!;
+    expect(line).toContain("shell history");
+    expect(line).toContain("npx getmyenv set API_KEY");
+    expect(line).toContain("--stdin");
+    expect(line).not.toContain("sk_test_VALUE_123");
+    expect(argvValueWarning([{ name: "API_KEY" }], true)).toBeNull();
+    expect(argvValueWarning([{ name: "API_KEY", value: "" }], true)).toBeNull();
+    expect(argvValueWarning([{ name: "API_KEY", value: "x" }], false)).toBeNull();
+  });
+
+  it("tells an agent to pipe the value, never to put it in the command", () => {
+    const msg = noTerminalValueMessage("API_KEY");
+    expect(msg).toContain("--stdin");
+    expect(msg).not.toContain("API_KEY=VALUE");
   });
 });

@@ -5,6 +5,10 @@ import http from "node:http";
  * A one-time page on 127.0.0.1 where the human types values for an agent's
  * request_values call. The values go from the browser to this process, which
  * encrypts and uploads them. Nothing is logged and nothing is returned to the agent.
+ *
+ * The link is passed to the browser on a command line, which other users of
+ * the machine can read. So the first browser to open the page claims it with
+ * an HttpOnly cookie, and the page then works only with that cookie.
  */
 
 export type SubmitOutcome =
@@ -103,6 +107,16 @@ function messagePage(title: string, text: string, kind: "ok" | "err"): string {
   return page(`getmyenv: ${title}`, `<h1 class="${kind}">${escapeHtml(title)}</h1><p>${escapeHtml(text)}</p>`);
 }
 
+const COOKIE = "gme_vp";
+
+function cookieValue(req: http.IncomingMessage): string {
+  for (const part of (req.headers.cookie ?? "").split(";")) {
+    const [k, ...v] = part.trim().split("=");
+    if (k === COOKIE) return v.join("=");
+  }
+  return "";
+}
+
 function sameToken(given: string, token: string): boolean {
   const a = Buffer.from(given);
   const b = Buffer.from(token);
@@ -136,6 +150,8 @@ export function startValuesPage(opts: ValuesPageOpts): Promise<ValuesPage> {
   let askPassword = opts.askPassword;
   let wrongAttempts = 0;
   let port = 0;
+  /** Set by the first browser that opens the page. */
+  let claim: string | null = null;
   let resolveClosed!: () => void;
   const closed = new Promise<void>((r) => (resolveClosed = r));
 
@@ -177,6 +193,24 @@ export function startValuesPage(opts: ValuesPageOpts): Promise<ValuesPage> {
       return;
     }
     const action = `/v/${token}`;
+    if (req.method === "GET" && claim === null) {
+      claim = randomBytes(32).toString("base64url");
+      res.setHeader("Set-Cookie", `${COOKIE}=${claim}; Path=${action}; HttpOnly; SameSite=Strict`);
+      send(res, 200, formPage(opts, action, { askPassword }, expiresAt));
+      return;
+    }
+    if (claim === null || !sameToken(cookieValue(req), claim)) {
+      send(
+        res,
+        403,
+        messagePage(
+          "Already open in another browser",
+          "This page works only in the browser that opened it first. If that was not you, close it and ask your agent to call request_values again.",
+          "err"
+        )
+      );
+      return;
+    }
     if (req.method === "GET") {
       send(res, 200, formPage(opts, action, { askPassword }, expiresAt));
       return;

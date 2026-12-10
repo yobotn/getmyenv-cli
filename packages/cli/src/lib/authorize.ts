@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { pcErr as pc } from "./colors.js";
+import { systemTool } from "./system-command.js";
 import {
   ensureGitignoreHasEnv,
   promptHidden,
@@ -8,6 +9,7 @@ import {
 } from "./fs.js";
 import { writeFolderToken } from "./credentials.js";
 import { ApiClient, ApiError, parseSafeUrl, resolveApiUrl, type WhoamiResponse } from "./api.js";
+import { parseWhoami } from "./bootstrap.js";
 
 /** Command + argv to open a URL. No shell, so the URL is never parsed as a command. */
 export function browserCommand(
@@ -18,7 +20,7 @@ export function browserCommand(
   if (!url) return null;
   const href = url.href;
   if (platform === "win32") {
-    return { cmd: "rundll32.exe", args: ["url.dll,FileProtocolHandler", href] };
+    return { cmd: systemTool("rundll32", platform), args: ["url.dll,FileProtocolHandler", href] };
   }
   if (platform === "darwin") return { cmd: "open", args: [href] };
   return { cmd: "xdg-open", args: [href] };
@@ -138,7 +140,7 @@ async function saveVerifiedToken(
   const client = new ApiClient(apiUrl, token);
   let who: WhoamiResponse;
   try {
-    who = await client.request<WhoamiResponse>("GET", "/api/cli/whoami");
+    who = parseWhoami(await client.request<unknown>("GET", "/api/cli/whoami"));
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     throw new Error(`Could not verify token: ${msg}`);

@@ -26,7 +26,7 @@ const PASSWORD = "fixture vault password 77";
 const KEY = new Uint8Array(32).fill(7);
 
 const WHOAMI = {
-  project: { id: "p1", name: "Demo" },
+  project: { id: "1", name: "Demo" },
   vaultSet: true,
   token: { kind: "folder", label: null, context: null, allowedCidrs: [], newMachinePolicy: null },
   user: { email: "dev@example.com" },
@@ -52,15 +52,19 @@ function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 }
 
+let whoami: typeof WHOAMI = WHOAMI;
+
 beforeEach(() => {
+  whoami = WHOAMI;
+  cookies.clear();
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "getmyenv-mcp-rv-"));
   fs.mkdirSync(path.join(dir, ".git"));
   fs.mkdirSync(path.join(dir, ".getmyenv"));
   fs.writeFileSync(
     path.join(dir, ".getmyenv", "token.json"),
-    JSON.stringify({ version: 2, token: TOKEN, apiUrl: API, projectId: "p1", addedAt: "2026-01-01T00:00:00Z" })
+    JSON.stringify({ version: 2, token: TOKEN, apiUrl: API, projectId: "1", addedAt: "2026-01-01T00:00:00Z" })
   );
-  fs.writeFileSync(path.join(dir, ".getmyenv", "project.json"), JSON.stringify({ projectId: "p1", projectName: "Demo", context: "development" }));
+  fs.writeFileSync(path.join(dir, ".getmyenv", "project.json"), JSON.stringify({ projectId: "1", projectName: "Demo", context: "development" }));
   delete process.env.GETMYENV_TOKEN;
   delete process.env.GETMYENV_API_URL;
   process.env.GETMYENV_CONFIG_DIR = path.join(dir, ".config");
@@ -76,7 +80,7 @@ beforeEach(() => {
       const body = init.body ? JSON.parse(String(init.body)) : undefined;
       calls.push({ method, url, body });
       const p = new URL(url).pathname;
-      if (p === "/api/cli/whoami") return json(WHOAMI);
+      if (p === "/api/cli/whoami") return json(whoami);
       if (p === "/api/cli/values" && method === "POST") {
         const declare: string[] = body.declare ?? [];
         return json({
@@ -106,7 +110,24 @@ async function call(server: ReturnType<typeof createMcpServer>, args: Record<str
   return JSON.parse(line!);
 }
 
-function post(url: string, form: Record<string, string>): Promise<{ status: number; body: string }> {
+/** Open the page as the human's browser does, which claims it, and keep its cookie. */
+const cookies = new Map<string, string>();
+function open(url: string): Promise<void> {
+  const u = new URL(url);
+  return new Promise((resolve, reject) => {
+    const req = http.request({ host: "127.0.0.1", port: Number(u.port), path: u.pathname, headers: { Host: u.host } }, (res) => {
+      const set = res.headers["set-cookie"]?.[0];
+      if (set) cookies.set(url, set.split(";")[0]!);
+      res.resume();
+      res.on("end", () => resolve());
+    });
+    req.on("error", reject);
+    req.end();
+  });
+}
+
+async function post(url: string, form: Record<string, string>): Promise<{ status: number; body: string }> {
+  if (!cookies.has(url)) await open(url);
   const u = new URL(url);
   const body = new URLSearchParams(form).toString();
   return new Promise((resolve, reject) => {
@@ -116,7 +137,12 @@ function post(url: string, form: Record<string, string>): Promise<{ status: numb
         port: Number(u.port),
         path: u.pathname,
         method: "POST",
-        headers: { Host: u.host, Origin: u.origin, "Content-Type": "application/x-www-form-urlencoded" },
+        headers: {
+          Host: u.host,
+          Origin: u.origin,
+          "Content-Type": "application/x-www-form-urlencoded",
+          Cookie: cookies.get(url) ?? "",
+        },
       },
       (res) => {
         const chunks: Buffer[] = [];
@@ -151,12 +177,52 @@ describe("request_values", () => {
     expect(vault.forgetUnlockedKeys).toHaveBeenCalled();
   });
 
-  it("returns the link, marked for this machine only, when no browser opens", async () => {
+  it("never gives the agent the link when no browser opens: the human uses their terminal", async () => {
     const server = createMcpServer({ apiUrl: API, openUrl: async () => false });
     const res = await call(server);
     expect(res.result.structuredContent.opened).toBe(false);
-    expect(res.result.structuredContent.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/v\//);
-    expect(res.result.content[0].text).toContain("only in a browser on this machine");
+    expect(res.result.structuredContent.url).toBeUndefined();
+    expect(JSON.stringify(res)).not.toMatch(/127\.0\.0\.1:\d+\/v\//);
+    expect(res.result.content[0].text).toContain("npx getmyenv set --missing -c development");
+  });
+
+  it("saves nothing when the folder was linked to another project after the request", async () => {
+    let opened = "";
+    const server = createMcpServer({ apiUrl: API, openUrl: async (u) => ((opened = u), true) });
+    await call(server);
+    whoami = { ...WHOAMI, project: { id: "2", name: "Other" } };
+    fs.writeFileSync(
+      path.join(dir, ".getmyenv", "token.json"),
+      JSON.stringify({ version: 2, token: "gme_other", apiUrl: API, projectId: "2", addedAt: "2026-01-01T00:00:00Z" })
+    );
+    fs.writeFileSync(path.join(dir, ".getmyenv", "project.json"), JSON.stringify({ projectId: "2", projectName: "Other" }));
+    const uploads = calls.filter((c) => c.method === "POST").length;
+    const res = await post(opened, { "v:STRIPE_SECRET_KEY": VALUE });
+    expect(res.body).toContain("Nothing was saved");
+    expect(calls.filter((c) => c.method === "POST").length).toBe(uploads);
+  });
+
+  it("saves nothing when token.json holds another token than when the request was made", async () => {
+    let opened = "";
+    const server = createMcpServer({ apiUrl: API, openUrl: async (u) => ((opened = u), true) });
+    await call(server);
+    fs.writeFileSync(
+      path.join(dir, ".getmyenv", "token.json"),
+      JSON.stringify({ version: 2, token: "gme_swapped", apiUrl: API, projectId: "1", addedAt: "2026-01-01T00:00:00Z" })
+    );
+    const uploads = calls.filter((c) => c.method === "POST").length;
+    const res = await post(opened, { "v:STRIPE_SECRET_KEY": VALUE });
+    expect(res.body).toContain("Nothing was saved");
+    expect(calls.filter((c) => c.method === "POST").length).toBe(uploads);
+  });
+
+  it("refuses a network folder as cwd", async () => {
+    const server = createMcpServer({ apiUrl: API, openUrl: async () => true });
+    for (const cwd of ["\\\\host\\share\\repo", "//host/share/repo"]) {
+      const res = await call(server, { cwd });
+      expect(res.result.isError).toBe(true);
+      expect(res.result.content[0].text).toMatch(/network/i);
+    }
   });
 
   it("encrypts what the human types, uploads ciphertext only, and wipes the keys", async () => {

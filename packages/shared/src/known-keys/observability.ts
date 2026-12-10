@@ -1,7 +1,7 @@
 import { inCategory } from "./types.js";
 
 export const OBSERVABILITY_KEYS = inCategory("observability", [
-  { name: "SENTRY_DSN", provider: "Sentry", description: "Where the Sentry SDK sends events.", docsUrl: "https://docs.sentry.io/concepts/key-terms/dsn-explainer/", valueHint: "https://<key>@<org>.ingest.sentry.io/<project>", valuePattern: /^https:\/\/[a-f0-9]+@[a-z0-9.-]*sentry\.io\/\d+$/, source: "sdk" },
+  { name: "SENTRY_DSN", provider: "Sentry", description: "Where the Sentry SDK sends events.", docsUrl: "https://docs.sentry.io/concepts/key-terms/dsn-explainer/", valueHint: "https://<key>@<org>.ingest.sentry.io/<project>", valuePattern: /^https:\/\/[a-f0-9]{32}@[a-z0-9.-]{0,64}sentry\.io\/\d+$/, source: "sdk" },
   { name: "NEXT_PUBLIC_SENTRY_DSN", provider: "Sentry", description: "Sentry DSN for the browser bundle.", docsUrl: "https://docs.sentry.io/platforms/javascript/guides/nextjs/", source: "convention" },
   { name: "SENTRY_AUTH_TOKEN", provider: "Sentry", description: "Token for source map uploads, read by sentry-cli.", docsUrl: "https://sentry.io/settings/auth-tokens/", valueHint: "Starts with sntrys_", valuePattern: /^sntry[su]_[A-Za-z0-9_=+/-]{20,}$/, pair: ["SENTRY_ORG", "SENTRY_PROJECT"], source: "sdk" },
   { name: "SENTRY_ORG", provider: "Sentry", description: "Sentry organization slug, read by sentry-cli.", docsUrl: "https://docs.sentry.io/cli/configuration/", pair: ["SENTRY_PROJECT"], source: "sdk" },

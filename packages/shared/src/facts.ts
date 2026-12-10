@@ -20,6 +20,7 @@ import {
   SECURITY_EMAIL,
   SESSION_IDLE_DAYS,
   SESSION_MAX_DAYS,
+  SIGNED_SHARES_CLI_VERSION,
   SUPER_ADMIN_TOKEN_TTL_MS,
   TOKEN_MAX_DAYS,
 } from "./constants.js";
@@ -168,6 +169,8 @@ export const FACTS = {
   guestPrint:
     "At a terminal, guest prints the claim code and guest passphrase once. Run by an agent or a script, it prints neither, and claim.json is the only copy.",
   claimLoss: "If the folder is lost before claim, the project cannot be claimed.",
+  askFillWarning:
+    "getmyenv never asks you for keys. Fill this in only if someone you know asked you for these values.",
   templateFile:
     "Commit .getmyenv/template.json. It lists the variable names, never values. In a fresh clone, npx getmyenv can start a new project from it and asks for each value.",
   templateFileRecovery: "A clone with .getmyenv/template.json can start a new project with the same names.",
@@ -220,10 +223,16 @@ export const FACTS = {
     "grant locks the vault on this machine first, like npx getmyenv lock. A grant limits an agent only while the vault stays locked on that machine. While a grant is active in the folder, unlocking in a terminal does not keep keys in the OS keychain.",
   agentGrantWho:
     "grant needs a terminal, so an agent cannot grant itself. It needs a signed-in account: a guest project's key is in .getmyenv/claim.json, which an agent in the folder can read. Read-only contexts and server tokens cannot use grants.",
+  agentGrantLimit:
+    "A grant limits a well-behaved agent only. Any program that runs as the same OS user can fake a terminal, read the OS keychain after any unlock, or use a later unlock from another checkout.",
   agentGrantGuard:
     "While a grant is active, run, receive and collect pull without a terminal keep values hidden in the output and refuse --no-mask, and export, push and handoff refuse. This guards against mistakes. It is not a security boundary.",
   pinCli: `On servers and in CI, pin the version, like npx getmyenv@<version>, so a start never runs a release you have not tried. To start without the npm registry too, add getmyenv to dependencies and run the installed copy.`,
   vaultKeyMismatch: `The public key getmyenv sent does not match your private key, so nothing was sealed to it. Do not set values. Write to ${SECURITY_EMAIL}.`,
+  shareSignatureInvalid: `A context key from getmyenv has a signature that does not verify, so it was not used. Do not set values. Write to ${SECURITY_EMAIL}.`,
+  shareUnsigned: `getmyenv sent an unsigned context key for a context this device saw signed before, so it was not used. If a teammate's getmyenv is older than ${SIGNED_SHARES_CLI_VERSION}, ask them to update and the owner to reset that context. Otherwise write to ${SECURITY_EMAIL}.`,
+  shareSignerUnknown: "This context key is signed by a key this device does not know as the project owner's. Compare the fingerprints with the owner, by a channel you trust, before you accept it.",
+  serverTooOldForSigning: "This getmyenv server does not check signed context keys yet, so this CLI does not write to it. Ask its owner to update it, or use an older CLI.",
   vaultUnlock: `Unlocked context keys stay in the OS keychain for ${VAULT_UNLOCK_DURATION}, or until npx getmyenv lock.`,
   accessGrant: `Approval gives a machine a one-time grant for ${ACCESS_GRANT_DURATION}.`,
   accessRequest: `A machine's request waits up to ${ACCESS_REQUEST_DURATION} for approval.`,

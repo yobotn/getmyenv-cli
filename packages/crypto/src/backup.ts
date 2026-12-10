@@ -6,7 +6,7 @@ import type {
 } from "./types.js";
 import { BACKUP_FORMAT_VERSION } from "./types.js";
 import {
-  decryptSecret,
+  decryptContextValue,
   openSealedKey,
   parseSealedKey,
   parseWrappedKey,
@@ -109,13 +109,14 @@ async function openBackupPrivateKey(
 }
 
 /**
- * Open every context key in a backup with the Vault password or the recovery
- * code it was made with. Keyed by context slug. Caller wipes the returned keys.
+ * The backup's private key and every context key in it, keyed by context
+ * slug. For a restore that must answer a key proof with the private key after
+ * it created the project. Caller wipes the private key and the context keys.
  */
-export async function openBackupKeys(
+export async function openBackupKeyring(
   secret: string,
   envelope: EncryptedBackupEnvelope
-): Promise<Map<string, Uint8Array>> {
+): Promise<{ privateKey: Uint8Array; keys: Map<string, Uint8Array> }> {
   const privateKey = await openBackupPrivateKey(secret, envelope);
   try {
     if (publicKeyFromPrivate(privateKey) !== envelope.publicKey) {
@@ -125,10 +126,24 @@ export async function openBackupKeys(
     for (const c of envelope.contexts) {
       if (c.sealedKey) keys.set(c.slug, openSealedKey(c.sealedKey, privateKey, c.id));
     }
-    return keys;
-  } finally {
+    return { privateKey, keys };
+  } catch (err) {
     wipe(privateKey);
+    throw err;
   }
+}
+
+/**
+ * Open every context key in a backup with the Vault password or the recovery
+ * code it was made with. Keyed by context slug. Caller wipes the returned keys.
+ */
+export async function openBackupKeys(
+  secret: string,
+  envelope: EncryptedBackupEnvelope
+): Promise<Map<string, Uint8Array>> {
+  const { privateKey, keys } = await openBackupKeyring(secret, envelope);
+  wipe(privateKey);
+  return keys;
 }
 
 /**
@@ -155,11 +170,12 @@ export async function restoreValuesFromBackup(
       keys: envelope.keys,
       values: envelope.values.map((v) => {
         const key = contextKeys.get(v.context);
-        if (!key) throw new Error(`Backup has no key for context ${v.context}`);
+        const ctx = envelope.contexts.find((c) => c.slug === v.context);
+        if (!key || !ctx) throw new Error(`Backup has no key for context ${v.context}`);
         return {
           key: v.key,
           context: v.context,
-          value: decryptSecret(key, v.key, v.payload),
+          value: decryptContextValue(key, { contextId: ctx.id, keyVersion: ctx.keyVersion ?? 0 }, v.key, v.payload),
           expiresAt: v.expiresAt,
         };
       }),

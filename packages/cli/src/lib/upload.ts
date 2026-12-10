@@ -1,8 +1,7 @@
-import { encryptSecret, serializePayload } from "@getmyenv/crypto";
 import { FACTS } from "@getmyenv/shared";
 import { ApiError, type ContextInfo } from "./api.js";
 import type { Linked } from "./bootstrap.js";
-import { writeKey } from "./vault.js";
+import { sealValue, writeKey } from "./vault.js";
 
 /** Fail fast before prompting or encrypting. Mirrors the server's `checkWrite`, which still enforces it. */
 export function assertWritable(linked: Linked, ctx: ContextInfo): void {
@@ -40,7 +39,7 @@ export async function uploadValues(input: {
     keyVersion = write.keyVersion;
     values = filled.map(([name, value]) => ({
       name,
-      ciphertext: serializePayload(encryptSecret(write.key, name, value)),
+      ciphertext: sealValue(write.key, { contextId: context.id, keyVersion: write.keyVersion }, name, value),
       ...(input.expiresAt !== undefined ? { expiresAt: input.expiresAt } : {}),
     }));
   }

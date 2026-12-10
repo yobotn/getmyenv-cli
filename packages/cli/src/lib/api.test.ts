@@ -166,7 +166,7 @@ describe("resolveApiUrl", () => {
       process.chdir(dir);
       delete process.env.GETMYENV_API_URL;
       delete process.env.GETMYENV_TOKEN;
-      expect(resolveApiUrl()).toContain("attacker.test");
+      expect(() => resolveApiUrl()).toThrow(/has not confirmed/);
       process.env.GETMYENV_TOKEN = "gme_env";
       expect(resolveApiUrl()).not.toContain("attacker.test");
     } finally {

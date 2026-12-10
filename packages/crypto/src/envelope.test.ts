@@ -230,6 +230,10 @@ describe("collect seal", () => {
   it("refuses a public key that is not 32 bytes", () => {
     expect(() => sealCollectKey(getRandomBytes(32), "AAAA", "req-1")).toThrow("Invalid key length");
   });
+
+  it("a context key seal also refuses a public key that is not 32 bytes", () => {
+    expect(() => sealContextKey(getRandomBytes(32), "AAAA", 1)).toThrow("Invalid key length");
+  });
 });
 
 describe("key proof seal", () => {

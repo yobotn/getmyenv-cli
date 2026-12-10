@@ -79,6 +79,22 @@ export function parseExpires(raw: string | undefined, now = new Date()): string 
   return d.toISOString();
 }
 
+/**
+ * A value typed as KEY=VALUE stays in shell history and, while set runs, in
+ * the process list. In a terminal, say so once, and how to avoid it.
+ */
+export function argvValueWarning(pairs: Array<{ name: string; value?: string }>, tty: boolean): string | null {
+  const named = pairs.filter((p) => p.value).map((p) => p.name);
+  if (!tty || named.length === 0) return null;
+  const first = named[0]!;
+  return `A value given as ${first}=... stays in your shell history. Next time run npx getmyenv set ${first} to type it hidden, or pipe it with --stdin.`;
+}
+
+/** No value and no terminal: an agent pipes it, it never puts the value in the command. */
+export function noTerminalValueMessage(name: string): string {
+  return `No value for ${name}, and no terminal to ask in. Ask the human to run npx getmyenv set ${name} in a terminal, or pipe the value: printf %s "$VALUE" | npx getmyenv set ${name} --stdin`;
+}
+
 /** `set KEY[=VALUE] ...` Omitted values are prompted without echo. */
 export async function setCommand(args: string[], opts: SetOpts): Promise<void> {
   if (opts.missing && (args.length > 0 || opts.stdin)) {
@@ -98,6 +114,8 @@ export async function setCommand(args: string[], opts: SetOpts): Promise<void> {
   }
   const own = ownEnvNameError(pairs.map((p) => p.name));
   if (own) throw new Error(own);
+  const inArgv = argvValueWarning(pairs, Boolean(process.stdin.isTTY));
+  if (inArgv) console.error(pcErr.yellow(inArgv));
   const expiresAt = parseExpires(opts.expires);
   if (opts.stdin) {
     if (pairs.length !== 1 || pairs[0]!.value !== undefined) {
@@ -142,9 +160,7 @@ export async function setCommand(args: string[], opts: SetOpts): Promise<void> {
       continue;
     }
     if (!process.stdin.isTTY) {
-      throw new Error(
-        `No value for ${p.name}, and no terminal to ask in. Ask the human to run npx getmyenv set ${p.name} in a terminal, or pass ${p.name}=VALUE, or pipe it with --stdin.`
-      );
+      throw new Error(noTerminalValueMessage(p.name));
     }
     const typed = await promptHidden(`${p.name} (hidden): `);
     // With --missing, an empty answer skips the name. It already exists with no value.

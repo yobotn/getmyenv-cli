@@ -126,6 +126,35 @@ export const UNSAFE_ENV_NAMES: readonly string[] = [
   "LUA_INIT",
   "R_PROFILE",
   "R_PROFILE_USER",
+  // Home and config folders: tools read their config, and code, from there.
+  "HOME",
+  "USERPROFILE",
+  "APPDATA",
+  "LOCALAPPDATA",
+  "XDG_CONFIG_HOME",
+  "XDG_DATA_HOME",
+  "XDG_CACHE_HOME",
+  "SYSTEMROOT",
+  "WINDIR",
+  "PSMODULEPATH",
+  // Where language tools load code and packages from.
+  "CLASSPATH",
+  "JAVA_HOME",
+  "MAVEN_OPTS",
+  "GRADLE_OPTS",
+  "GRADLE_USER_HOME",
+  "GEM_HOME",
+  "GEM_PATH",
+  "CARGO_HOME",
+  "GOENV",
+  "GOPATH",
+  "CURL_HOME",
+  "WGETRC",
+  // Which certificates are trusted: a swapped bundle lets traffic be read.
+  "SSL_CERT_FILE",
+  "SSL_CERT_DIR",
+  "REQUESTS_CA_BUNDLE",
+  "CURL_CA_BUNDLE",
 ];
 /** Matched without case: npm reads npm_config_* in any case, and Windows ignores case. */
 export const UNSAFE_ENV_PREFIXES: readonly string[] = [
@@ -138,9 +167,20 @@ export const UNSAFE_ENV_PREFIXES: readonly string[] = [
   "PERL",
   "RUBY",
   "COMPLUS_",
+  // Package managers: index URLs and config files decide what gets installed and run.
+  "PIP_",
+  "UV_",
+  "YARN_",
+  "COREPACK_",
+  "BUNDLE_",
 ];
 /** Common app names under an unsafe prefix that start nothing. */
-export const SAFE_ENV_NAMES: readonly string[] = ["NODE_ENV", "PYTHONUNBUFFERED", "PYTHONDONTWRITEBYTECODE"];
+export const SAFE_ENV_NAMES: readonly string[] = [
+  "NODE_ENV",
+  "PYTHONUNBUFFERED",
+  "PYTHONDONTWRITEBYTECODE",
+  "UV_THREADPOOL_SIZE",
+];
 
 /** Cargo settings that pick a program to run. CARGO_REGISTRY_TOKEN and other cargo settings stay allowed. */
 const UNSAFE_CARGO = /^CARGO_(TARGET_.+_(RUNNER|LINKER)|BUILD_RUSTC(_WRAPPER|_WORKSPACE_WRAPPER)?|BUILD_RUSTDOC|HOST_.*LINKER)$/;

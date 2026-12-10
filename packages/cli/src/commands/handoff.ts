@@ -20,6 +20,7 @@ import {
   HANDOFF_NO_PROJECT_MAX_MS,
   HANDOFF_PIN_DIGITS,
   type HandoffExpiry,
+  unsafeEnvWarning,
   variableNameSchema,
 } from "@getmyenv/shared";
 import { pc, pcErr } from "../lib/colors.js";
@@ -430,6 +431,9 @@ export async function receiveCommand(link: string | undefined, opts: ReceiveOpts
   }
   console.log(`${pc.green("✓")} ${target} ${pc.dim(`set in ${ctx.slug} from a handoff link`)}`);
   if (target !== opened.name) console.log(pc.dim(`Sent as ${opened.name}.`));
+  // Like set and import: run refuses such a name unless --allow-unsafe-env.
+  const unsafe = unsafeEnvWarning([target]);
+  if (unsafe) console.error(pcErr.yellow(unsafe));
   console.log(pc.dim("The link no longer works."));
   syncFromLinked(linked, { added: linked.who.keys.some((k) => k.name === target) ? [] : [target] });
 }

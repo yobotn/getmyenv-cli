@@ -2,14 +2,23 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { getLocalDir, getProjectRoot, prepareLocalSecretFile, readJsonFile } from "./fs.js";
-import { apiUrlForDisk } from "./api-url.js";
+import { apiUrlForDisk, needsServerConfirm } from "./api-url.js";
+import { rememberServer } from "./trusted-servers.js";
 import { restrictToOwner } from "./private-file.js";
+import { gitCommand } from "./system-command.js";
 
 /** True when git tracks this file. False without git or outside a repo. */
 export function isTrackedByGit(file: string, cwd = process.cwd()): boolean {
   try {
-    const res = spawnSync("git", ["ls-files", "--error-unmatch", "--", file], {
-      cwd: getProjectRoot(cwd),
+    const root = getProjectRoot(cwd);
+    const git = gitCommand(root);
+    if (!git) return false;
+    // Any letter case: on Windows and macOS, a committed .getmyenv/TOKEN.JSON is this token.json.
+    const rel = path.relative(root, path.resolve(cwd, file));
+    const inside = rel && !rel.startsWith("..") && !path.isAbsolute(rel);
+    const spec = inside ? `:(icase)${rel.split(path.sep).join("/")}` : file;
+    const res = spawnSync(git, ["ls-files", "--error-unmatch", "--", spec], {
+      cwd: root,
       stdio: "ignore",
       timeout: 5000,
     });
@@ -115,6 +124,10 @@ export function writeFolderToken(
   const stat = prepareLocalSecretFile(file);
   fs.writeFileSync(file, JSON.stringify(payload, null, 2) + "\n", { mode: 0o600, flag: stat ? "w" : "wx" });
   restrictToOwner(file);
+  // A person at a terminal chose this server (--api-url, GETMYENV_API_URL, or a
+  // confirmed token.json). Without a terminal it is not remembered: an agent
+  // must never pick the server the human's next command talks to.
+  if (diskApi && needsServerConfirm(diskApi) && process.stdin.isTTY) rememberServer(getProjectRoot(cwd), diskApi);
   return file;
 }
 

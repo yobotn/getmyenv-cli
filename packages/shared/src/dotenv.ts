@@ -40,14 +40,26 @@ export function parseDotenv(src: string): Record<string, string> {
 }
 
 /**
- * Quote a value so parseDotenv / dotenv.parse return it unchanged.
- * A value holding all three quote kinds gets double quotes with line breaks
- * written as \n and \r, which dotenv expands. A `#` or a literal backslash-n
- * in such a value has no exact dotenv form.
+ * Quote a value so parseDotenv / dotenv.parse return it unchanged, and so a
+ * shell that sources the file (`set -a; . ./.env`) never runs any of it:
+ * - letters, digits and _ . / : @ % + , - only: as is
+ * - no single quote: in single quotes, which neither expands
+ * - a single quote but no ", $, backtick or backslash: in double quotes
+ * - otherwise: in double quotes with \\, \", \$ and \` escaped. bash and
+ *   python-dotenv read that back exactly; Node dotenv keeps the backslashes
+ *   (see dotenvValueIsExact). Never in backticks: bash runs those.
+ * A carriage return inside double quotes is written as \r.
  */
 export function formatDotenvValue(value: string): string {
-  if (value !== "" && !/[\s"'`#=\\]/.test(value)) return value;
+  // As is only when no shell reads anything into it: `a;b` or `~/x` would be.
+  if (/^[A-Za-z0-9_.\/:@%+,-]+$/.test(value)) return value;
   if (!value.includes("'")) return `'${value}'`;
-  if (!value.includes("`")) return `\`${value}\``;
-  return `"${value.replace(/\r/g, "\\r").replace(/\n/g, "\\n")}"`;
+  if (!/["`\\$]/.test(value)) return `"${value.replace(/\r/g, "\\r")}"`;
+  const escaped = value.replace(/[\\"$`]/g, (c) => `\\${c}`).replace(/\r/g, "\\r");
+  return `"${escaped}"`;
+}
+
+/** False when Node dotenv reads `formatDotenvValue(value)` back with escape backslashes kept. */
+export function dotenvValueIsExact(value: string): boolean {
+  return !(value.includes("'") && /["`\\$]/.test(value));
 }

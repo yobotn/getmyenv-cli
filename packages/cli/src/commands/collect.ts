@@ -23,6 +23,7 @@ import {
   isUnsafeEnvName,
   ownEnvNameError,
   plural,
+  unsafeEnvWarning,
   variableNameSchema,
 } from "@getmyenv/shared";
 import { ApiClient, ApiError, getSessionToken, resolveApiUrl, type ContextInfo } from "../lib/api.js";
@@ -138,6 +139,26 @@ export function collectLink(apiUrl: string, id: string, publicKey: string): stri
 
 function formatTime(iso: string): string {
   return new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+}
+
+/** "API_KEY, DB_URL sent Dec 10, 2026, 9:30 AM": what arrived and when. */
+function arrivedLine(names: string[], submittedAt: string | null | undefined): string {
+  return `${names.join(", ") || "nothing"} ${submittedAt ? `sent ${formatTime(submittedAt)}` : "sent"}`;
+}
+
+/**
+ * Before storing values someone sent through an ask link: say which names
+ * arrived and when. Whoever holds the full ask link can send first, so in a
+ * terminal the person confirms. Without a terminal (a script), it says what
+ * it stores and stores it.
+ */
+async function confirmCollected(names: string[], submittedAt: string | null | undefined, where: string): Promise<boolean> {
+  console.log(`${arrivedLine(names, submittedAt)} through an ask link.`);
+  if (!process.stdin.isTTY || !process.stdout.isTTY) return true;
+  const answer = (await readLine(`Did you expect these? Store them in ${where}? [y/N] `)).trim().toLowerCase();
+  if (answer === "y" || answer === "yes") return true;
+  console.log(pc.dim(`Not stored. They wait up to ${COLLECT_PULL_DURATION}: run collect pull again to store them.`));
+  return false;
 }
 
 function refuseServerToken(linked: Linked): void {
@@ -430,12 +451,15 @@ export async function collectPullCommand(opts: CollectPullOpts, pullLink?: strin
         throw new Error("The values could not be decrypted with this folder's key. They were not stored. Make a new link.");
       }
       const names = Object.keys(values);
+      if (!(await confirmCollected(names, row?.submittedAt, ctx.slug))) continue;
       if (names.length > 0) await uploadValues({ linked, context: ctx, pairs: values });
       // Stored: now the server deletes the ciphertext, and the key goes.
       await linked.client.request("POST", `/api/cli/collect/${id}/done`);
       done.push(id);
       for (const n of names) if (!added.includes(n)) added.push(n);
       console.log(`${pc.green("✓")} ${names.join(", ") || "nothing"} ${pc.dim(`set in ${ctx.slug} from a collect link`)}`);
+      const unsafe = unsafeEnvWarning(names);
+      if (unsafe) console.error(pcErr.yellow(unsafe));
       const skipped = entry.names.filter((n) => !names.includes(n));
       if (skipped.length > 0) console.log(pc.dim(`Not sent: ${skipped.join(", ")}.`));
     } catch (err) {
@@ -495,7 +519,7 @@ function addPullLink(raw: string, opts: CollectPullOpts): void {
   });
 }
 
-type Received = { id: string; entry: CollectEntry; values: Record<string, string> };
+type Received = { id: string; entry: CollectEntry; values: Record<string, string>; submittedAt?: string };
 
 /**
  * Ask the server about this folder's links made without a project, with each
@@ -509,7 +533,9 @@ async function fetchWithoutProject(apiUrl: string): Promise<{ received: Received
   const ended: string[] = [];
   let waiting = 0;
   for (const [id, entry] of local) {
-    let res: { state: "waiting"; expiresAt: string } | { state: "sent"; sealedKey: string; values: Record<string, string> };
+    let res:
+      | { state: "waiting"; expiresAt: string }
+      | { state: "sent"; sealedKey: string; values: Record<string, string>; submittedAt?: string };
     try {
       res = await client.request("POST", `/api/collect/${id}/pull`, { pullSecret: entry.pullSecret });
     } catch (err) {
@@ -526,7 +552,7 @@ async function fetchWithoutProject(apiUrl: string): Promise<{ received: Received
       continue;
     }
     try {
-      received.push({ id, entry, values: openCollected(id, entry, res) });
+      received.push({ id, entry, values: openCollected(id, entry, res), submittedAt: res.submittedAt });
     } catch {
       ended.push(id);
       console.error(pcErr.yellow(`${entry.names.join(", ")}: the values could not be decrypted with this folder's key. Make a new link.`));
@@ -545,17 +571,24 @@ async function finishWithoutProject(apiUrl: string, items: Received[]): Promise<
   removeCollectEntries(items.map((r) => r.id));
 }
 
-/** Store received values in the linked project's context, or `-c`. Returns the names stored. */
-async function keepInProject(linked: Linked, items: Received[], context?: string): Promise<string[]> {
+/**
+ * Store received values in the linked project's context, or `-c`. Returns the
+ * names stored. Asks first in a terminal, unless the person already chose.
+ */
+async function keepInProject(linked: Linked, items: Received[], context?: string, confirmed = false): Promise<string[]> {
   const ctx = resolveContext(linked.who, linked.meta, context);
   assertCanStore(linked, ctx);
-  await writeKey(linked, ctx);
   const pairs: Record<string, string> = {};
   for (const r of items) Object.assign(pairs, r.values);
   const names = Object.keys(pairs);
+  const latest = items.map((r) => r.submittedAt).filter((t): t is string => Boolean(t)).sort().at(-1);
+  if (!confirmed && !(await confirmCollected(names, latest, ctx.slug))) return [];
+  await writeKey(linked, ctx);
   if (names.length > 0) await uploadValues({ linked, context: ctx, pairs });
   await finishWithoutProject(linked.apiUrl, items);
   console.log(`${pc.green("✓")} ${names.join(", ") || "nothing"} ${pc.dim(`set in ${ctx.slug} from a collect link`)}`);
+  const unsafe = unsafeEnvWarning(names);
+  if (unsafe) console.error(pcErr.yellow(unsafe));
   return names;
 }
 
@@ -588,13 +621,14 @@ async function pullWithoutProject(opts: CollectPullOpts, savedPullLink = false):
     return;
   }
   const names = [...new Set(received.flatMap((r) => Object.keys(r.values)))];
-  console.error(`${pcErr.green("✓")} Values arrived: ${names.join(", ") || "nothing"}.`);
+  const latest = received.map((r) => r.submittedAt).filter((t): t is string => Boolean(t)).sort().at(-1);
+  console.error(`${pcErr.green("✓")} Values arrived: ${arrivedLine(names, latest)}. Whoever holds the full ask link can send them: store them only if you expected them.`);
   const keep = (await readLine("Keep them encrypted in a getmyenv project? No account needed. [Y/n] ")).trim().toLowerCase();
   if (keep === "" || keep === "y" || keep === "yes") {
     const { startSetup } = await import("./start.js");
     await startSetup({ apiUrl: opts.apiUrl, thenContinue: true });
     const linked = await ensureTokenAndLink({ apiUrl: opts.apiUrl, quiet: true });
-    const stored = await keepInProject(linked, received);
+    const stored = await keepInProject(linked, received, undefined, true);
     if (stored.length > 0) syncFromLinked(linked, { added: stored.filter((n) => !linked.who.keys.some((k) => k.name === n)) });
     console.error(pcErr.dim("Run your app with them: npx getmyenv run -- <your command>"));
     return;

@@ -1,5 +1,13 @@
 /** Versioned getmyenv crypto protocol, shared by browser and CLI. */
 export const CRYPTO_FORMAT_VERSION = 2 as const;
+/**
+ * Protocol version 3: key shares and member and token keys are signed, and
+ * vault values bind their context id and key version. Seals and wraps keep
+ * the version 2 layout. Values written before stay version 2 and still open.
+ */
+export const PROTOCOL_VERSION = 3 as const;
+/** Version of a vault value bound to its context (AAD v3). */
+export const CONTEXT_VALUE_VERSION = 3 as const;
 export const ALGORITHM = "AES-256-GCM" as const;
 export const KDF = "argon2id" as const;
 export const SEAL = "X25519-HKDF-SHA256-AES-256-GCM" as const;
@@ -49,9 +57,13 @@ export type SealedKey = {
   ciphertext: string; // base64
 };
 
-/** Encrypted secret value payload. */
+/**
+ * Encrypted secret value payload. Version 2: bound to the name only (links,
+ * ask links, grants, and vault values written before version 3). Version 3:
+ * a vault value, bound to its context id, key version and name.
+ */
 export type EncryptedSecretPayload = {
-  version: typeof CRYPTO_FORMAT_VERSION;
+  version: typeof CRYPTO_FORMAT_VERSION | typeof CONTEXT_VALUE_VERSION;
   algorithm: typeof ALGORITHM;
   nonce: string; // base64
   ciphertext: string; // base64 (includes auth tag for GCM)
@@ -65,6 +77,8 @@ export type BackupContext = {
   slug: string;
   name: string;
   protection: "open" | "locked";
+  /** The context key's version. Version 3 values are bound to it; absent in older backups. */
+  keyVersion?: number;
   /** Context key sealed to the backup's public key. Null when the context had no key yet. */
   sealedKey: SealedKey | null;
 };

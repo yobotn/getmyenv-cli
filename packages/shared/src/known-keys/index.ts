@@ -67,7 +67,101 @@ export function compileHintPattern(raw: string): HintPatternResult {
     return { ok: false, error: "The pattern does not compile." };
   }
   if (!safeRegex(source)) return { ok: false, error: "The pattern has nested repetition. Simplify it." };
+  const problem = repetitionProblem(source);
+  if (problem) return { ok: false, error: problem };
   return { ok: true, re };
+}
+
+/** Repeats that can grow with the value: *, + and {n,} or {n,m} above this. */
+const WIDE_REPEAT = 32;
+/** More wide repeats than this can backtrack for seconds on a value at the limit. */
+const MAX_WIDE_REPEATS = 2;
+
+type Frame = { alt: boolean; repeat: boolean };
+
+/**
+ * Why a pattern could backtrack for a long time, or null. safe-regex2 misses
+ * some, like /^(a|a)*$/, which takes minutes on 30 characters. Refused:
+ * a repeated group that holds |, ? or another repeat, a backreference, and more
+ * than MAX_WIDE_REPEATS wide repeats. The same check runs everywhere a pattern
+ * is compiled: the CLI, the browser and the server.
+ */
+export function repetitionProblem(source: string): string | null {
+  const stack: Frame[] = [{ alt: false, repeat: false }];
+  let wide = 0;
+  let i = 0;
+  const readRepeat = (): { repeats: boolean; wide: boolean } | null => {
+    const c = source[i];
+    if (c === "*" || c === "+") {
+      i++;
+      return { repeats: true, wide: true };
+    }
+    if (c === "?") {
+      i++;
+      return { repeats: false, wide: false };
+    }
+    if (c === "{") {
+      const m = /^\{(\d+)(,(\d*))?\}/.exec(source.slice(i));
+      if (!m) return null;
+      i += m[0].length;
+      const min = Number(m[1]);
+      const max = m[2] ? (m[3] ? Number(m[3]) : Infinity) : min;
+      return { repeats: max > 1, wide: max > WIDE_REPEAT };
+    }
+    return null;
+  };
+  while (i < source.length) {
+    const c = source[i]!;
+    let group: Frame | null = null;
+    if (c === "\\") {
+      const next = source[i + 1] ?? "";
+      if (/[1-9]/.test(next) || next === "k") return "Backreferences are not allowed.";
+      i += 2;
+    } else if (c === "[") {
+      i++;
+      if (source[i] === "^") i++;
+      if (source[i] === "]") i++;
+      while (i < source.length && source[i] !== "]") i += source[i] === "\\" ? 2 : 1;
+      i++;
+    } else if (c === "(") {
+      i++;
+      if (source[i] === "?") {
+        i++;
+        if (source[i] === "<" && source[i + 1] !== "=" && source[i + 1] !== "!") {
+          i = source.indexOf(">", i) + 1;
+        } else {
+          i += source[i] === "<" ? 2 : 1;
+        }
+      }
+      stack.push({ alt: false, repeat: false });
+      continue;
+    } else if (c === ")") {
+      group = stack.pop()!;
+      if (stack.length === 0) return "The pattern does not compile.";
+      i++;
+    } else if (c === "|") {
+      stack[stack.length - 1]!.alt = true;
+      i++;
+      continue;
+    } else {
+      i++;
+    }
+    const q = readRepeat();
+    if (q && source[i] === "?") i++;
+    if (q?.repeats) {
+      if (group && (group.alt || group.repeat)) {
+        return "A repeated group holds |, ? or another repeat, which can take minutes to run. Simplify it.";
+      }
+      if (q.wide && ++wide > MAX_WIDE_REPEATS) {
+        return `Use at most ${MAX_WIDE_REPEATS} open-ended repeats like + or *.`;
+      }
+    }
+    // Anything of variable length (?, *, + or a range) makes the groups around it ambiguous to repeat.
+    if (q || group?.repeat) for (const f of stack) f.repeat = true;
+    // So does an alternation, however deep: ((a|a))* is as slow as (a|a)*.
+    if (group?.alt) for (const f of stack) f.alt = true;
+  }
+  return null;
 }
 
 export function formatHintPattern(re: RegExp): string {

@@ -4,6 +4,8 @@
  * Transport-free: `handleLine` takes one line and returns the reply line, or null.
  */
 
+import { plainDeep, plainText } from "./terminal-text.js";
+
 export const MCP_PROTOCOL_VERSION = "2025-06-18";
 /**
  * Versions this server speaks. Only 2025-06-18: older versions allow JSON-RPC
@@ -259,9 +261,12 @@ export class McpServer {
 }
 
 export function toolText(text: string, structuredContent?: Record<string, unknown>): ToolResult {
-  return { content: [{ type: "text", text }], ...(structuredContent ? { structuredContent } : {}) };
+  return {
+    content: [{ type: "text", text: plainText(text) }],
+    ...(structuredContent ? { structuredContent: plainDeep(structuredContent) } : {}),
+  };
 }
 
 export function toolError(text: string): ToolResult {
-  return { content: [{ type: "text", text }], isError: true };
+  return { content: [{ type: "text", text: plainText(text) }], isError: true };
 }

@@ -77,6 +77,7 @@ describe("reasons", () => {
 
   it("recognizes stored reasons only", () => {
     expect(isEndedTokenReason("project_deleted")).toBe(true);
-    expect(isEndedTokenReason("vault_reset")).toBe(false);
+    expect(isEndedTokenReason("vault_reset")).toBe(true);
+    expect(isEndedTokenReason("password_changed")).toBe(false);
   });
 });

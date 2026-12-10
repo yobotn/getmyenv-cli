@@ -127,7 +127,7 @@ Environment:
   GETMYENV_SKIP_UPDATE    Set to 1 to skip the update notice
   GETMYENV_KEYCHAIN       Set to 0 to always ask for the Vault password
   GETMYENV_MACHINE_LABEL  Name shown for this machine in access requests
-  GETMYENV_PUSH_API_URL   Vercel, Netlify or Cloudflare API base URL, for tests (https, or http://localhost)
+  GETMYENV_PUSH_API_URL   Vercel, Netlify or Cloudflare API base URL, for tests (localhost or 127.0.0.1 only)
 ```
 <!-- /cli:help -->
 

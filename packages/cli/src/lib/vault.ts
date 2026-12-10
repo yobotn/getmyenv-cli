@@ -2,18 +2,27 @@ import { pcErr as pc } from "./colors.js";
 import {
   createUserKeys,
   bytesToBase64,
+  decryptContextValue,
+  parsePayload,
+  sealContextValue,
+  serializePayload,
+  type ValueBinding,
   generateContextKey,
   openKeyProof,
   openSealedKey,
   publicKeyFromPrivate,
+  judgeShare,
+  PROTOCOL_VERSION,
   sealContextKey,
+  signShare,
   splitServerToken,
   unwrapPrivateKey,
   wipe,
+  type KeySignature,
   type SealedKey,
   type WrappedPrivateKey,
 } from "@getmyenv/crypto";
-import { FACTS, VAULT_UNLOCK_DURATION } from "@getmyenv/shared";
+import { FACTS, VAULT_UNLOCK_DURATION, writesContextValueV3 } from "@getmyenv/shared";
 import { ApiError, type Protection } from "./api.js";
 import type { Linked } from "./bootstrap.js";
 import { resolveVaultPassword } from "./guest-key.js";
@@ -25,6 +34,7 @@ import {
 } from "./keychain.js";
 import { activeGrantEntries } from "./grant-file.js";
 import { createAccountKeys } from "./recovery-code.js";
+import { checkShares, markSigned, type TrustScope } from "./share-trust.js";
 
 /**
  * Context keys for the CLI.
@@ -44,11 +54,15 @@ export type VaultContext = {
   protection: Protection;
   hasKey: boolean;
   sealedKey: SealedKey | null;
+  /** Signature over sealedKey (format 3). Null for shares written before. */
+  signature?: KeySignature | null;
   /** Version of the key in sealedKey. Sent back with every write. */
   keyVersion: number;
 };
 
 export type VaultInfo = {
+  /** Key share format the server checks. 3: signed shares. Absent on older servers. */
+  protocol?: number;
   holder: "user" | "guest" | "token";
   publicKey: string | null;
   wrappedPrivateKey: WrappedPrivateKey | null;
@@ -58,7 +72,7 @@ export type VaultInfo = {
   claim: {
     publicKey: string;
     wrappedPrivateKey: WrappedPrivateKey;
-    shares: Array<{ contextId: number; sealedKey: SealedKey }>;
+    shares: Array<{ contextId: number; sealedKey: SealedKey; keyVersion?: number; signature?: KeySignature | null }>;
   } | null;
 };
 
@@ -88,6 +102,8 @@ export class VaultUnlockFailed extends Error {
 const memo = new Map<number, Uint8Array>();
 /** Key version of each memo entry opened from the vault response. Keys from the keychain have none. */
 const versions = new Map<number, number>();
+/** Servers seen to check signed shares in this process. */
+const serversChecked = new Set<string>();
 
 /**
  * Wipe every context key this process unlocked. The MCP server calls it after a
@@ -103,6 +119,44 @@ export function fetchVault(linked: Linked): Promise<VaultInfo> {
   return linked.client.request<VaultInfo>("GET", "/api/cli/vault");
 }
 
+/** True when the server stores and checks signed key shares. */
+/**
+ * Open a vault value: version 2, or version 3 bound to this context and its
+ * key version (from the vault this run opened, else fetched). A value moved
+ * from another context, or kept from an older key, does not open.
+ */
+export async function openContextValue(
+  linked: Linked,
+  target: Pick<KeyTarget, "id">,
+  key: Uint8Array,
+  name: string,
+  ciphertext: string
+): Promise<string> {
+  const payload = parsePayload(ciphertext);
+  if (payload.version === 2) return decryptContextValue(key, { contextId: target.id, keyVersion: 0 }, name, payload);
+  let keyVersion = versions.get(target.id);
+  if (keyVersion === undefined) {
+    keyVersion = (await fetchVault(linked)).contexts.find((c) => c.id === target.id)?.keyVersion;
+    if (keyVersion === undefined) throw new Error("Could not read the key version of this context.");
+    versions.set(target.id, keyVersion);
+  }
+  return decryptContextValue(key, { contextId: target.id, keyVersion }, name, payload);
+}
+
+/** Encrypt a vault value for a context key of keyVersion: version 3 once every accepted CLI reads it. */
+export function sealValue(key: Uint8Array, bind: ValueBinding, name: string, value: string): string {
+  return serializePayload(sealContextValue(key, bind, name, value, writesContextValueV3()));
+}
+
+export function serverSigns(vault: Pick<VaultInfo, "protocol">): boolean {
+  return typeof vault.protocol === "number" && vault.protocol >= PROTOCOL_VERSION;
+}
+
+/** This CLI writes signed shares and context-bound values only to a server that takes them. */
+export function assertServerSigns(vault: Pick<VaultInfo, "protocol">): void {
+  if (!serverSigns(vault)) throw new Error(FACTS.serverTooOldForSigning);
+}
+
 /**
  * The context key and its version, for a write. The server refuses ciphertext
  * written with a key that was replaced since, so the version comes from the
@@ -116,6 +170,10 @@ export async function writeKey(
   const cached = await cachedWriteKey(linked, target);
   if (cached) return cached;
   const key = await contextKey(linked, { ...target, sealedKey: undefined }, { create: true });
+  if (!serversChecked.has(linked.apiUrl)) {
+    assertServerSigns(await fetchVault(linked));
+    serversChecked.add(linked.apiUrl);
+  }
   const keyVersion = versions.get(target.id);
   if (keyVersion === undefined) throw new Error(`No key version for ${target.slug}. Run the command again.`);
   return { key, keyVersion };
@@ -129,7 +187,10 @@ async function cachedWriteKey(
   if (memo.has(target.id) || linked.who.token.kind === "server" || target.protection !== "open") return null;
   const account = keychainFor(linked);
   if (!account) return null;
-  const ctx = (await fetchVault(linked)).contexts.find((c) => c.id === target.id);
+  const vault = await fetchVault(linked);
+  assertServerSigns(vault);
+  serversChecked.add(linked.apiUrl);
+  const ctx = vault.contexts.find((c) => c.id === target.id);
   if (!ctx || ctx.protection !== "open" || !ctx.hasKey || !ctx.sealedKey) return null;
   const key = await readCachedContextKey(account, ctx.id, JSON.stringify(ctx.sealedKey));
   if (!key) return null;
@@ -172,7 +233,8 @@ export async function contextKey(
       vault = await initContextKey(linked, ctx, privateKey);
       ctx = vault.contexts.find((c) => c.id === target.id)!;
     }
-    const opened = openAll(vault, privateKey);
+    if (serverSigns(vault)) serversChecked.add(linked.apiUrl);
+    const opened = await openVerified(linked, vault, privateKey);
     const key = opened.get(target.id);
     if (!key) {
       throw new Error(
@@ -192,21 +254,40 @@ export async function contextKey(
   }
 }
 
+/**
+ * A server token opens its one share with the private key in the token. A
+ * token made since format 3 also carries the owner's signing key: the share
+ * must be signed by it. Older two-part tokens cannot check the signer.
+ */
 async function serverContextKey(linked: Linked, target: KeyTarget): Promise<Uint8Array> {
-  const { privateKey } = splitServerToken(process.env.GETMYENV_TOKEN?.trim() ?? "");
+  const { privateKey, ownerSigningKey } = splitServerToken(process.env.GETMYENV_TOKEN?.trim() ?? "");
   if (!privateKey) {
     throw new Error("This server token has no key. Create a new server token in Project settings, Tokens.");
   }
   try {
-    let sealed = target.sealedKey;
-    if (sealed === undefined) {
-      sealed = (await fetchVault(linked)).contexts.find((c) => c.id === target.id)?.sealedKey ?? null;
-    }
-    if (!sealed) {
+    // Always from the vault response: it carries the signature and the key version.
+    const ctx = (await fetchVault(linked)).contexts.find((c) => c.id === target.id);
+    const sealed = ctx?.sealedKey ?? null;
+    if (!ctx || !sealed) {
       throw new Error(`This server token has no key for ${target.slug}. Create a new server token in Project settings, Tokens.`);
+    }
+    if (ownerSigningKey) {
+      const v = judgeShare(
+        {
+          contextId: ctx.id,
+          keyVersion: ctx.keyVersion,
+          recipientPublicKey: publicKeyFromPrivate(privateKey),
+          sealedKey: sealed,
+        },
+        ctx.signature,
+        [ownerSigningKey]
+      );
+      if (v.verdict === "invalid" || v.verdict === "unsigned") throw new Error(FACTS.shareSignatureInvalid);
+      if (v.verdict === "untrusted") throw new Error(`${target.slug}: ${FACTS.shareSignerUnknown}`);
     }
     const key = openSealedKey(sealed, privateKey, target.id);
     memo.set(target.id, key);
+    versions.set(target.id, ctx.keyVersion);
     return key;
   } finally {
     wipe(privateKey);
@@ -244,10 +325,36 @@ async function remember(
   }
 }
 
-function openAll(vault: VaultInfo, privateKey: Uint8Array): Map<number, Uint8Array> {
+/**
+ * Open every share after checking who signed it (share-trust.ts). Shares this
+ * holder accepted but did not sign itself (written before format 3, or by a
+ * previous owner) are signed with its own key and uploaded; once stored, this
+ * device refuses an unsigned share for those contexts.
+ */
+async function openVerified(linked: Linked, vault: VaultInfo, privateKey: Uint8Array): Promise<Map<number, Uint8Array>> {
+  const scope: TrustScope = {
+    apiUrl: linked.apiUrl,
+    projectId: linked.who.project.id,
+    privateKey,
+    publicKey: publicKeyFromPrivate(privateKey),
+    member: linked.who.token.member === true,
+  };
+  const shares = vault.contexts.flatMap((c) =>
+    c.sealedKey
+      ? [{ contextId: c.id, slug: c.slug, keyVersion: c.keyVersion, sealedKey: c.sealedKey, signature: c.signature ?? null }]
+      : []
+  );
+  const { accepted, resign } = await checkShares(scope, shares);
   const out = new Map<number, Uint8Array>();
-  for (const c of vault.contexts) {
-    if (c.sealedKey) out.set(c.id, openSealedKey(c.sealedKey, privateKey, c.id));
+  for (const s of shares) out.set(s.contextId, openSealedKey(s.sealedKey, privateKey, s.contextId));
+  if (!serverSigns(vault)) return out;
+  try {
+    for (let i = 0; i < resign.length; i += 100) {
+      await linked.client.request("POST", "/api/cli/vault/signatures", { signatures: resign.slice(i, i + 100) });
+    }
+    markSigned(scope, accepted);
+  } catch {
+    // The signatures go up on the next unlock. Until then this device still takes these shares.
   }
   return out;
 }
@@ -262,12 +369,16 @@ async function initContextKey(linked: Linked, ctx: VaultContext, privateKey: Uin
   const publicKey = publicKeyFromPrivate(privateKey);
   if (fresh.publicKey !== publicKey) throw new VaultKeyMismatch();
   if (!fresh.keyProof) throw new Error("This getmyenv server is too old for this CLI. Ask its owner to update it.");
+  assertServerSigns(fresh);
+  const keyVersion = fresh.contexts.find((c) => c.id === ctx.id)?.keyVersion ?? ctx.keyVersion;
   const answer = openKeyProof(fresh.keyProof.challenge, privateKey);
   const key = generateContextKey();
   try {
+    const sealedKey = sealContextKey(key, publicKey, ctx.id);
+    const signature = signShare(privateKey, { contextId: ctx.id, keyVersion, recipientPublicKey: publicKey, sealedKey });
     await linked.client.request("POST", "/api/cli/vault", {
       publicKey,
-      shares: [{ contextId: ctx.id, sealedKey: sealContextKey(key, publicKey, ctx.id) }],
+      shares: [{ contextId: ctx.id, sealedKey, signature }],
       proof: { ticket: fresh.keyProof.ticket, answer: bytesToBase64(answer) },
     });
   } catch (err) {

@@ -32,6 +32,7 @@ export const ACTIVITY_EVENTS = [
   "AGENT_GRANT_CREATED",
   "AGENT_GRANT_USED",
   "AGENT_GRANT_ENDED",
+  "SUPPORT_VIEWED",
 ] as const;
 export type ActivityEventType = (typeof ACTIVITY_EVENTS)[number];
 

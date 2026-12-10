@@ -4,6 +4,7 @@ import {
   createRecoveryWrap,
   createUserKeys,
   decryptSecret,
+  encryptContextValue,
   encryptSecret,
   generateContextKey,
   openBackupKeys,
@@ -161,5 +162,45 @@ describe("backups after the vault changes", { timeout: 180_000 }, () => {
     const payload = encryptSecret(newContextKey, "API_KEY", values[0]!.value);
     const opened = openSealedKey(newSealed, reset.privateKey, CONTEXT_ID);
     expect(decryptSecret(opened, "API_KEY", payload)).toBe(VALUE);
+  });
+});
+
+describe("backups with version 3 values", { timeout: 180_000 }, () => {
+  it("restore with the context id and key version the backup records", async () => {
+    const vault = await newVault("pass-1", false);
+    const contextKey = generateContextKey();
+    const make = (keyVersion: number | undefined) =>
+      parseBackup(
+        serializeBackup(
+          createBackupEnvelope({
+            projectName: "my-app",
+            publicKey: vault.publicKey,
+            wrappedPrivateKey: vault.passwordWrap,
+            recoveryWrappedKey: null,
+            contexts: [
+              {
+                id: CONTEXT_ID,
+                slug: "production",
+                name: "Production",
+                protection: "open",
+                ...(keyVersion !== undefined ? { keyVersion } : {}),
+                sealedKey: sealContextKey(contextKey, vault.publicKey, CONTEXT_ID),
+              },
+            ],
+            keys: ["API_KEY"],
+            values: [
+              {
+                key: "API_KEY",
+                context: "production",
+                expiresAt: null,
+                payload: encryptContextValue(contextKey, { contextId: CONTEXT_ID, keyVersion: 4 }, "API_KEY", VALUE),
+              },
+            ],
+          })
+        )
+      );
+    expect((await restoreValuesFromBackup("pass-1", make(4))).values[0]!.value).toBe(VALUE);
+    await expect(restoreValuesFromBackup("pass-1", make(3))).rejects.toThrow();
+    await expect(restoreValuesFromBackup("pass-1", make(undefined))).rejects.toThrow();
   });
 });

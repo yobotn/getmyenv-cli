@@ -1,17 +1,16 @@
+import { plainLine } from "../lib/terminal-text.js";
 import fs from "node:fs";
 import { pcErr as pc } from "../lib/colors.js";
 import {
-  encryptSecret,
   parseBackup,
   restoreValuesFromBackup,
-  serializePayload,
 } from "@getmyenv/crypto";
 import { ensureTokenAndLink } from "../lib/bootstrap.js";
 import { findContext } from "../lib/context.js";
 import { promptConfirm } from "../lib/fs.js";
 import { resolveVaultPassword } from "../lib/guest-key.js";
 import { syncFromLinked } from "../lib/template-file.js";
-import { writeKey } from "../lib/vault.js";
+import { sealValue, writeKey } from "../lib/vault.js";
 
 type RestoreOpts = {
   apiUrl?: string;
@@ -110,7 +109,7 @@ export async function restoreCommand(file: string, opts: RestoreOpts): Promise<v
       key: v.key,
       context: v.context,
       expiresAt: v.expiresAt,
-      ciphertext: serializePayload(encryptSecret(key, v.key, v.value)),
+      ciphertext: sealValue(key, { contextId: target.id, keyVersion }, v.key, v.value),
     });
   }
 
@@ -128,7 +127,7 @@ export async function restoreCommand(file: string, opts: RestoreOpts): Promise<v
   syncFromLinked(linked, { added: [...envelope.keys, ...values.map((v) => v.key)] });
 
   const skipped = [...perContext.keys()].filter((slug) => !writable(slug));
-  console.log(`${pc.green("✓")} Restored ${res.restored} values into ${res.projectName}`);
+  console.log(`${pc.green("✓")} Restored ${res.restored} values into ${plainLine(res.projectName)}`);
   if (skipped.length > 0) {
     console.log(
       pc.yellow(`Skipped: ${skipped.join(", ")}. Restore Read-only contexts in the dashboard.`)

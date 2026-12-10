@@ -15,7 +15,7 @@ const CLAIM_CODE = "CLAIM-FIXTURE-55K2-QQ9X";
 const VALUE = "sk_live_fixture_value_4242424242";
 
 const WHOAMI = {
-  project: { id: "p1", name: "Demo" },
+  project: { id: "1", name: "Demo" },
   vaultSet: true,
   token: { kind: "folder", label: null, context: null, allowedCidrs: [], newMachinePolicy: null },
   user: { email: "dev@example.com" },
@@ -78,11 +78,11 @@ function linkedFolder(): void {
   fs.mkdirSync(path.join(dir, ".getmyenv"), { recursive: true });
   fs.writeFileSync(
     path.join(dir, ".getmyenv", "token.json"),
-    JSON.stringify({ version: 2, token: TOKEN, apiUrl: API, projectId: "p1", addedAt: "2026-01-01T00:00:00Z" })
+    JSON.stringify({ version: 2, token: TOKEN, apiUrl: API, projectId: "1", addedAt: "2026-01-01T00:00:00Z" })
   );
   fs.writeFileSync(
     path.join(dir, ".getmyenv", "project.json"),
-    JSON.stringify({ projectId: "p1", projectName: "Demo", context: "development" })
+    JSON.stringify({ projectId: "1", projectName: "Demo", context: "development" })
   );
 }
 

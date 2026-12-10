@@ -1,3 +1,5 @@
+import { compareVersions } from "./version.js";
+
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 export const LOCAL_DIR = ".getmyenv";
@@ -36,6 +38,20 @@ export const OAUTH_FLOW_TTL_MS = 10 * 60_000;
 
 /** Oldest CLI the API accepts. Older CLIs get "Update: npx getmyenv@latest". */
 export const MIN_CLI_VERSION = "1.5.0";
+/**
+ * The first CLI that signs every key share it writes (format 3). The server
+ * refuses unsigned shares from this version on, and takes them from older
+ * CLIs until MIN_CLI_VERSION reaches it.
+ */
+export const SIGNED_SHARES_CLI_VERSION = "1.7.0";
+/**
+ * Vault values are written as version 3 (bound to context and key version)
+ * once every CLI the API accepts can read them. Older CLIs read version 2
+ * only. Raising MIN_CLI_VERSION to SIGNED_SHARES_CLI_VERSION turns it on.
+ */
+export function writesContextValueV3(minCliVersion: string = MIN_CLI_VERSION): boolean {
+  return compareVersions(minCliVersion, SIGNED_SHARES_CLI_VERSION) >= 0;
+}
 
 /**
  * Open: CLI can read and write. Machines are granted automatically.
@@ -114,6 +130,11 @@ export const HANDOFF_NO_PROJECT_MAX_MS = HANDOFF_EXPIRY_CHOICES[HANDOFF_NO_PROJE
 export const HANDOFF_NO_PROJECT_PER_HOUR = 10;
 /** Unopened links without a project, for every sender together. */
 export const HANDOFF_NO_PROJECT_MAX_ACTIVE = 500;
+/**
+ * Unopened links without a project from one network (IPv4 /24, IPv6 /48), so
+ * a few networks cannot fill HANDOFF_NO_PROJECT_MAX_ACTIVE for everyone.
+ */
+export const HANDOFF_NO_PROJECT_MAX_ACTIVE_PER_NETWORK = 25;
 /** Ciphertext characters for one value sent without a project: a key or a certificate fits. */
 export const HANDOFF_NO_PROJECT_MAX_CIPHERTEXT_CHARS = 16_384;
 /** Wrong PINs a handoff link takes before the server deletes its ciphertext. */
@@ -140,6 +161,13 @@ export const COLLECT_NO_PROJECT_MAX_MS = HANDOFF_NO_PROJECT_MAX_MS;
 export const COLLECT_NO_PROJECT_PER_HOUR = 10;
 /** Links without a project waiting for values, for every sender together. */
 export const COLLECT_NO_PROJECT_MAX_ACTIVE = 500;
+/** Links without a project waiting for values from one network (IPv4 /24, IPv6 /48). */
+export const COLLECT_NO_PROJECT_MAX_ACTIVE_PER_NETWORK = 25;
+
+/** Unclaimed guest projects still active, for every creator together. */
+export const GUEST_MAX_ACTIVE = 2000;
+/** Unclaimed guest projects still active per creating IP (IPv4, or IPv6 /64). */
+export const GUEST_ACTIVE_PER_IP = 3;
 
 /**
  * `grant`: lets an AI agent on this machine run the app with chosen names from
@@ -161,5 +189,12 @@ export const AGENT_GRANT_KEEP_MS = AGENT_GRANT_KEEP_HOURS * 60 * 60_000;
 /** The hourly retention sweep (apps/web/src/lib/retention.ts) deletes older rows. The privacy page states these. */
 export const EVENT_KEEP_DAYS = 365;
 export const WEBHOOK_DELIVERY_KEEP_DAYS = 30;
+/** Webhook endpoints one project can have. */
+export const WEBHOOK_MAX_PER_PROJECT = 10;
 /** Ended agent grants and access requests, after they expire. */
 export const ACCESS_KEEP_DAYS = 30;
+
+/** Rate limit counters, keyed by an email or IP, are deleted this long after their window starts. */
+export const RATE_LIMIT_KEEP_DAYS = 2;
+/** CLI sign-in and claim sessions are deleted this long after they expire. */
+export const CLI_SIGN_IN_KEEP_DAYS = 1;

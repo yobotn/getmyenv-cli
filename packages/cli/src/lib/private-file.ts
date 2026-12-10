@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
+import { systemTool } from "./system-command.js";
 
 /**
  * Only this user can read the file. On macOS and Linux that is mode 0600.
@@ -18,8 +19,9 @@ export function restrictToOwner(file: string): void {
     const user = domain ? `${domain}\\${name}` : name;
     const opts = { stdio: "ignore", windowsHide: true, timeout: 5000 } as const;
     // Grant first: if that fails, the inherited rules stay and the file stays readable to us.
-    execFileSync("icacls", [file, "/grant:r", `${user}:F`], opts);
-    execFileSync("icacls", [file, "/inheritance:r"], opts);
+    const icacls = systemTool("icacls");
+    execFileSync(icacls, [file, "/grant:r", `${user}:F`], opts);
+    execFileSync(icacls, [file, "/inheritance:r"], opts);
   } catch {
     /* keep the inherited rules */
   }

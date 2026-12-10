@@ -21,7 +21,7 @@ import {
   tokenFilePath,
 } from "../lib/credentials.js";
 import { clearCachedKeys, keychainAccount } from "../lib/keychain.js";
-import { ApiClient, ApiError, resolveApiUrl } from "../lib/api.js";
+import { ApiClient, ApiError, resolveApiUrl, unconfirmedFolderServer } from "../lib/api.js";
 
 export type UnlinkOpts = { apiUrl?: string; yes?: boolean; local?: boolean };
 
@@ -69,6 +69,12 @@ export function keptClaimFileMessage(tokenEnded: boolean): string {
  * --local removes the files without revoking the token.
  */
 export async function unlinkCommand(opts: UnlinkOpts): Promise<void> {
+  // A server this machine never confirmed is not sent the token: only the files go.
+  const unconfirmed = unconfirmedFolderServer(opts.apiUrl);
+  if (unconfirmed && !opts.local) {
+    console.log(pc.dim(`token.json names ${unconfirmed}, which this machine has not confirmed, so it is not contacted.`));
+    opts = { ...opts, local: true };
+  }
   const meta = readMetaLenient();
   const folder = readFolderTokenLenient();
   const brokenToken = tokenFileIsBroken();
@@ -146,7 +152,7 @@ export async function unlinkCommand(opts: UnlinkOpts): Promise<void> {
     );
   }
   const projectId = meta?.projectId ?? folder?.projectId;
-  if (projectId && (await clearCachedKeys(keychainAccount(resolveApiUrl(opts.apiUrl), projectId)))) {
+  if (projectId && (await clearCachedKeys(keychainAccount(unconfirmed ?? resolveApiUrl(opts.apiUrl), projectId)))) {
     console.log(`${pc.green("✓")} Removed the unlocked keys from the OS keychain`);
   }
   if (clearFolderToken()) console.log(`${pc.green("✓")} Removed token.json`);

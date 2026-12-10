@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { withoutOwnEnv } from "@getmyenv/shared";
 import { projectSearchDirs } from "./project-root.js";
 
 /**
@@ -37,7 +38,8 @@ const runWrangler: RunWrangler = (entry, args, cwd) =>
     const child = spawn(process.execPath, [entry, ...args], {
       cwd,
       stdio: ["ignore", "pipe", "pipe"],
-      env: process.env,
+      // Never the CLI's own token or settings.
+      env: withoutOwnEnv(process.env) as NodeJS.ProcessEnv,
       windowsHide: true,
     });
     let stdout = "";

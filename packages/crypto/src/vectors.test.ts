@@ -5,13 +5,23 @@ import { describe, expect, it } from "vitest";
 import {
   base64ToBytes,
   base64UrlToBytes,
+  canonicalSealedKey,
+  decryptContextValue,
   decryptSecret,
   deriveHandoffPinKeys,
   deriveKek,
   openCollectKey,
   openSealedKey,
   publicKeyFromPrivate,
+  shareMessage,
+  signingKeyFromPrivate,
+  signMemberKey,
+  signShare,
+  signTokenKey,
   unwrapPrivateKey,
+  verifyMemberKey,
+  verifyShare,
+  verifyTokenKey,
 } from "./index.js";
 import { CRYPTO_SPEC } from "./spec.js";
 import { TEST_VECTORS as V } from "./vectors.js";
@@ -68,16 +78,54 @@ describe("test vectors", () => {
     expect(() => openCollectKey(V.collect.sealed, priv, "c_other")).toThrow();
   });
 
+  it("format 3: the signing key, a signed share, member and token attestations", () => {
+    const priv = bytes(V.vault.accountPrivateKeyHex);
+    const signer = signingKeyFromPrivate(priv);
+    expect(hex(signer.secretKey)).toBe(V.v3.signingSeedHex);
+    expect(signer.publicKey).toBe(V.v3.signingPublicKey);
+    const share = {
+      contextId: V.v3.share.contextId,
+      keyVersion: V.v3.share.keyVersion,
+      recipientPublicKey: V.v3.share.recipientPublicKey,
+      sealedKey: V.v3.share.sealed,
+    };
+    expect(canonicalSealedKey(share.sealedKey)).toBe(V.v3.share.canonicalSealedKey);
+    expect(shareMessage(share)).toBe(V.v3.share.message);
+    // Ed25519 is deterministic: the package makes the same bytes.
+    expect(signShare(priv, share)).toEqual({ signerPublicKey: V.v3.signingPublicKey, signature: V.v3.share.signature });
+    const sig = { signerPublicKey: V.v3.signingPublicKey, signature: V.v3.share.signature };
+    expect(verifyShare(share, sig)).toBe(true);
+    expect(verifyShare({ ...share, keyVersion: share.keyVersion + 1 }, sig)).toBe(false);
+    const member = { projectId: V.v3.member.projectId, userId: V.v3.member.userId, publicKey: V.v3.member.publicKey };
+    expect(signMemberKey(priv, member).signature).toBe(V.v3.member.signature);
+    expect(verifyMemberKey(member, { signerPublicKey: V.v3.signingPublicKey, signature: V.v3.member.signature })).toBe(true);
+    const token = { projectId: V.v3.token.projectId, contextId: V.v3.token.contextId, publicKey: V.v3.token.publicKey };
+    expect(signTokenKey(priv, token).signature).toBe(V.v3.token.signature);
+    expect(verifyTokenKey(token, { signerPublicKey: V.v3.signingPublicKey, signature: V.v3.token.signature })).toBe(true);
+  });
+
+  it("format 3: a value opens only with its context id, key version and name", () => {
+    const key = bytes(V.context.contextKeyHex);
+    const bind = { contextId: V.v3.value.contextId, keyVersion: V.v3.value.keyVersion };
+    expect(decryptContextValue(key, bind, V.v3.value.name, V.v3.value.payload)).toBe(V.v3.value.plaintext);
+    expect(() => decryptContextValue(key, { ...bind, keyVersion: bind.keyVersion - 1 }, V.v3.value.name, V.v3.value.payload)).toThrow();
+    // The version 2 value of the same context still opens.
+    expect(decryptContextValue(key, bind, V.context.value.name, V.context.value.payload)).toBe(V.context.value.plaintext);
+  });
+
   it("SPEC.md names every label and parameter in spec.ts", () => {
     const spec = fs.readFileSync(path.join(import.meta.dirname, "../SPEC.md"), "utf8");
     const want = [
       ...Object.values(CRYPTO_SPEC.aad),
       ...Object.values(CRYPTO_SPEC.hkdfInfo),
+      ...Object.values(CRYPTO_SPEC.signed),
+      `Format version ${CRYPTO_SPEC.formatVersion}`,
       ...Object.values(CRYPTO_SPEC.algorithms),
       `memory ${CRYPTO_SPEC.vaultKdf.memory} KiB, ${CRYPTO_SPEC.vaultKdf.iterations} iterations, parallelism ${CRYPTO_SPEC.vaultKdf.parallelism}`,
       `memory ${CRYPTO_SPEC.recoveryKdf.memory} KiB, ${CRYPTO_SPEC.recoveryKdf.iterations} iterations, parallelism ${CRYPTO_SPEC.recoveryKdf.parallelism}`,
       CRYPTO_SPEC.sealSalt,
     ];
-    for (const s of want) expect(spec, `SPEC.md is missing "${s}"`).toContain(s);
+    // Messages with newlines are written on one line in SPEC.md, with \n for each newline.
+    for (const s of want.map((w) => w.replace(/\n/g, "\\n"))) expect(spec, `SPEC.md is missing "${s}"`).toContain(s);
   });
 });

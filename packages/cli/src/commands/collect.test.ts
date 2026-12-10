@@ -244,6 +244,42 @@ describe("collect pull", () => {
     expect(out.join("\n")).toContain("Not sent: OTHER_KEY");
   });
 
+  describe("in a terminal", () => {
+    let ttyIn: boolean | undefined;
+    let ttyOut: boolean | undefined;
+    beforeEach(() => {
+      ttyIn = process.stdin.isTTY;
+      ttyOut = process.stdout.isTTY;
+      Object.defineProperty(process.stdin, "isTTY", { value: true, configurable: true });
+      Object.defineProperty(process.stdout, "isTTY", { value: true, configurable: true });
+    });
+    afterEach(() => {
+      Object.defineProperty(process.stdin, "isTTY", { value: ttyIn, configurable: true });
+      Object.defineProperty(process.stdout, "isTTY", { value: ttyOut, configurable: true });
+    });
+
+    it("shows the names and when they were sent, and stores nothing unless the person says yes", async () => {
+      const link = await makeLink(["API_KEY"]);
+      const sent = browserPayload(link, ID, { API_KEY: SECRET });
+      const submittedAt = "2026-12-10T09:30:00.000Z";
+      request.mockImplementation(async (_m: string, url: string) =>
+        url === "/api/cli/collect" ? { requests: [row({ submittedAt })] } : url.endsWith("/pull") ? sent : { ok: true }
+      );
+      answers.push("n");
+      await collectPullCommand({});
+      expect(upload).not.toHaveBeenCalled();
+      expect(request.mock.calls.some(([, url]) => String(url).endsWith("/done"))).toBe(false);
+      expect(readCollectEntries()[ID]).toBeDefined();
+      const text = out.join("\n");
+      expect(text).toContain("API_KEY");
+      expect(text).toContain(new Date(submittedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }));
+
+      answers.push("y");
+      await collectPullCommand({});
+      expect(upload).toHaveBeenCalledWith(expect.objectContaining({ pairs: { API_KEY: SECRET } }));
+    }, 30_000);
+  });
+
   it("keeps the key when the upload fails, so a second pull can store the values", async () => {
     const link = await makeLink(["API_KEY"]);
     const sent = browserPayload(link, ID, { API_KEY: SECRET });
@@ -468,9 +504,10 @@ describe("collect in a folder without a project", () => {
     await expect(collectPullCommand({})).rejects.toThrow("needs a terminal");
   });
 
-  it("once the folder has a project, pull stores earlier links there without asking", async () => {
+  it("once the folder has a project, pull stores earlier links there after the person says yes", async () => {
     const link = await makeLink();
     session = "gme_folder";
+    answers.push("y");
     serverSent(link);
     const sent = browserPayload(link, ID, { API_KEY: SECRET });
     request.mockImplementation(async (_m: string, p: string) => {

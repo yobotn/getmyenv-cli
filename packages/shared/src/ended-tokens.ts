@@ -17,6 +17,7 @@ export const ENDED_TOKEN_REASONS = [
   "context_deleted",
   "revoked",
   "account_deleted",
+  "vault_reset",
 ] as const;
 export type EndedTokenReason = (typeof ENDED_TOKEN_REASONS)[number];
 
@@ -36,6 +37,7 @@ export const ENDED_TOKEN_CAUSES: Record<EndedTokenReason, string> = {
   context_deleted: "The context the server token reads was deleted.",
   revoked: "The token was revoked in the dashboard.",
   account_deleted: "The account the token belongs to was deleted.",
+  vault_reset: "You reset your vault. Folder tokens made with the old key stop working.",
 };
 
 export function isEndedTokenReason(value: string): value is EndedTokenReason {
@@ -86,6 +88,8 @@ function what(reason: EndedTokenReason, kind: TokenKind, project: string): strin
       return `This ${tokenNoun(kind)} for "${project}" was revoked.`;
     case "account_deleted":
       return `The account for this ${tokenNoun(kind)} was deleted.`;
+    case "vault_reset":
+      return `You reset your vault, so this ${tokenNoun(kind)} for "${project}" stopped working.`;
   }
 }
 

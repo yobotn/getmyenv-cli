@@ -44,8 +44,16 @@ export const PRIVACY_DATA = {
       ],
     },
     {
-      text: "IP address and user agent when a guest project is created.",
-      fields: ["Project.guestCreatedIp", "Project.guestCreatedUserAgent"],
+      text: "IP address, country, and user agent of a terminal that asks to sign in, shown to you on the approval page. Deleted a day after the request expires.",
+      fields: ["CliAuthSession.requesterIp", "CliAuthSession.requesterCountry", "CliAuthSession.requesterUserAgent"],
+    },
+    {
+      text: "IP address and user agent when a guest project is created, until it is claimed.",
+      fields: ["Project.guestCreatedIp", "Project.guestCreatedIpKey", "Project.guestCreatedUserAgent"],
+    },
+    {
+      text: "The network part of the IP that made a one-time link or ask link without a project (an IPv4 /24 or IPv6 /48), to limit links per network. Deleted with the link.",
+      fields: ["Handoff.creatorNetwork", "CollectRequest.creatorNetwork"],
     },
     { text: "Country on activity events.", fields: ["ActivityEvent.country"] },
     {
@@ -62,6 +70,14 @@ export const PRIVACY_DATA = {
       text: "The IP or CIDR allowlist you set on a server token.",
       fields: ["Token.allowedCidrs"],
     },
+    {
+      text: "The IP address and country each machine access request came from, shown to the project owner on Requests.",
+      fields: ["AccessRequest.ip", "AccessRequest.country"],
+    },
+    {
+      text: "Rate limit counters, named by the email or IP they limit, deleted after their window ends.",
+      fields: ["RateLimitBucket.key"],
+    },
   ],
 } as const satisfies Record<string, readonly PrivacyItem[]>;
 
@@ -73,8 +89,8 @@ export const PRIVACY_DATA = {
 export const LEGAL_PAGES = {
   privacy: {
     path: "apps/web/src/app/privacy/page.tsx",
-    updated: "2026-12-09",
-    hash: "e1cdf5d72cd2cab9",
+    updated: "2026-12-10",
+    hash: "d107cc34769b7802",
   },
   terms: {
     path: "apps/web/src/app/terms/page.tsx",

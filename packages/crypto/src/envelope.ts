@@ -3,6 +3,7 @@ import { hkdf } from "@noble/hashes/hkdf.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 import {
   ALGORITHM,
+  CONTEXT_VALUE_VERSION,
   CRYPTO_FORMAT_VERSION,
   DEFAULT_KDF_PARAMS,
   KDF,
@@ -121,6 +122,7 @@ export function sealContextKey(
 ): SealedKey {
   assertKey(contextKey);
   const recipient = base64ToBytes(recipientPublicKey);
+  assertKey(recipient);
   const ephemeralPrivate = x25519.utils.randomSecretKey();
   const ephemeralPublic = x25519.getPublicKey(ephemeralPrivate);
   const shared = x25519.getSharedSecret(ephemeralPrivate, recipient);
@@ -306,7 +308,73 @@ export function encryptSecret(
   };
 }
 
-/** Throws when the key is wrong, the name differs, or the payload was changed. */
+/** Where a vault value belongs: its context and the version of that context's key. */
+export type ValueBinding = { contextId: number; keyVersion: number };
+
+function contextValueAad(bind: ValueBinding, name: string): string {
+  if (!Number.isSafeInteger(bind.contextId) || bind.contextId < 0 || !Number.isSafeInteger(bind.keyVersion) || bind.keyVersion < 0) {
+    throw new Error("Invalid value binding");
+  }
+  return `getmyenv:v3:secret\n${bind.contextId}\n${bind.keyVersion}\n${name}`;
+}
+
+/**
+ * Encrypt a vault value (version 3): bound to its context id, the context's
+ * key version and the name, so the server cannot move it to another context
+ * or replay it under an older key.
+ */
+export function encryptContextValue(
+  contextKey: Uint8Array,
+  bind: ValueBinding,
+  name: string,
+  plaintext: string
+): EncryptedSecretPayload {
+  assertKey(contextKey);
+  const { nonce, ciphertext } = aesGcmEncrypt(contextKey, utf8Encode(plaintext), contextValueAad(bind, name));
+  return {
+    version: CONTEXT_VALUE_VERSION,
+    algorithm: ALGORITHM,
+    nonce: bytesToBase64(nonce),
+    ciphertext: bytesToBase64(ciphertext),
+  };
+}
+
+/** Open a vault value: version 3 with its binding, or version 2 (name only) written before. */
+export function decryptContextValue(
+  contextKey: Uint8Array,
+  bind: ValueBinding,
+  name: string,
+  payload: EncryptedSecretPayload
+): string {
+  if (payload.version === CRYPTO_FORMAT_VERSION) return decryptSecret(contextKey, name, payload);
+  if (payload.version !== CONTEXT_VALUE_VERSION || payload.algorithm !== ALGORITHM) {
+    throw new Error("Unsupported secret payload");
+  }
+  return utf8Decode(
+    aesGcmDecrypt(
+      contextKey,
+      base64ToBytes(payload.nonce),
+      base64ToBytes(payload.ciphertext),
+      contextValueAad(bind, name)
+    )
+  );
+}
+
+/**
+ * Encrypt a vault value: version 3 bound to its context and key version when
+ * v3 is true, else version 2 (name only) for readers that predate version 3.
+ */
+export function sealContextValue(
+  contextKey: Uint8Array,
+  bind: ValueBinding,
+  name: string,
+  plaintext: string,
+  v3: boolean
+): EncryptedSecretPayload {
+  return v3 ? encryptContextValue(contextKey, bind, name, plaintext) : encryptSecret(contextKey, name, plaintext);
+}
+
+/** Version 2 only (links, ask links, grants). Throws when the key is wrong, the name differs, or the payload was changed. */
 export function decryptSecret(
   contextKey: Uint8Array,
   name: string,
@@ -349,7 +417,7 @@ export function serializePayload(payload: EncryptedSecretPayload): string {
 export function parsePayload(raw: string): EncryptedSecretPayload {
   const o = parseJsonObject(raw, "encrypted secret payload");
   if (
-    o.version !== CRYPTO_FORMAT_VERSION ||
+    (o.version !== CRYPTO_FORMAT_VERSION && o.version !== CONTEXT_VALUE_VERSION) ||
     o.algorithm !== ALGORITHM ||
     !hasStrings(o, ["nonce", "ciphertext"])
   ) {
@@ -394,20 +462,36 @@ export function parseSealedKey(raw: string): SealedKey {
 }
 
 /**
- * Server tokens carry their own private key after the dot. Only the part
- * before the dot is sent to the server.
+ * Server tokens carry their own private key after the first dot, and since
+ * format 3 the owner's signing public key after a second dot: the CLI accepts
+ * only a key share signed by it. Only the part before the first dot is sent
+ * to the server.
  */
-export function joinServerToken(authPart: string, privateKey: Uint8Array): string {
-  return `${authPart}.${bytesToBase64Url(privateKey)}`;
+export function joinServerToken(authPart: string, privateKey: Uint8Array, ownerSigningKey?: string): string {
+  const base = `${authPart}.${bytesToBase64Url(privateKey)}`;
+  if (ownerSigningKey === undefined) return base;
+  const signer = base64ToBytes(ownerSigningKey);
+  assertKey(signer);
+  return `${base}.${bytesToBase64Url(signer)}`;
 }
 
 export function splitServerToken(token: string): {
   authPart: string;
   privateKey: Uint8Array | null;
+  /** Standard base64. Null for tokens made before format 3. */
+  ownerSigningKey: string | null;
 } {
   const dot = token.indexOf(".");
-  if (dot < 0) return { authPart: token, privateKey: null };
-  const privateKey = base64UrlToBytes(token.slice(dot + 1));
+  if (dot < 0) return { authPart: token, privateKey: null, ownerSigningKey: null };
+  const parts = token.slice(dot + 1).split(".");
+  if (parts.length > 2) throw new Error("Invalid server token");
+  const privateKey = base64UrlToBytes(parts[0]!);
   assertKey(privateKey);
-  return { authPart: token.slice(0, dot), privateKey };
+  let ownerSigningKey: string | null = null;
+  if (parts.length === 2) {
+    const signer = base64UrlToBytes(parts[1]!);
+    assertKey(signer);
+    ownerSigningKey = bytesToBase64(signer);
+  }
+  return { authPart: token.slice(0, dot), privateKey, ownerSigningKey };
 }

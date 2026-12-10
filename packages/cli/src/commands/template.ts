@@ -1,4 +1,5 @@
 import { pcErr as pc } from "../lib/colors.js";
+import { plainLine, plainText } from "../lib/terminal-text.js";
 import {
   linkDomain,
   parseTemplateRef,
@@ -29,8 +30,8 @@ export async function fetchTemplate(ref: string, apiUrl?: string): Promise<Publi
 
 export function printTemplate(template: PublicTemplate): void {
   const n = template.keys.length;
-  console.error(`Template ${pc.bold(template.name)} ${pc.dim(`(${n} variable${n === 1 ? "" : "s"})`)}`);
-  if (template.description) console.error(pc.dim(template.description));
+  console.error(`Template ${pc.bold(plainLine(template.name))} ${pc.dim(`(${n} variable${n === 1 ? "" : "s"})`)}`);
+  if (template.description) console.error(pc.dim(plainText(template.description)));
   console.error("");
 }
 
@@ -108,8 +109,8 @@ export async function askMissingValues(keys: TemplateKey[], linked: Linked, ctx:
   const pairs: Record<string, string> = {};
   for (const key of todo) {
     const known = catalog.get(key.name);
-    const description = key.description || known?.description;
-    const link = key.link || known?.docsUrl;
+    const description = plainText(key.description || known?.description || "");
+    const link = plainLine(key.link || known?.docsUrl || "");
     console.error(`${pc.bold(key.name)}${key.optional ? pc.dim(" (optional)") : ""}`);
     if (description) console.error(pc.dim(`  ${description}`));
     if (link) console.error(pc.dim(`  Get it on ${linkDomain(link) ?? link}: ${link}`));

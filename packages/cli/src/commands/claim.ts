@@ -1,9 +1,14 @@
 import { pcErr as pc } from "../lib/colors.js";
 import { FACTS, GUEST_GRACE_DAYS } from "@getmyenv/shared";
 import {
+  bytesToBase64,
+  openKeyProof,
   openSealedKey,
   publicKeyFromPrivate,
+  judgeShare,
   sealContextKey,
+  signingPublicKey,
+  signShare,
   unwrapPrivateKey,
   wipe,
 } from "@getmyenv/crypto";
@@ -24,7 +29,7 @@ import { readFolderToken, writeFolderToken } from "../lib/credentials.js";
 import { ApiClient, ApiError, resolveApiUrl, type WhoamiResponse } from "../lib/api.js";
 import { authorizeFolder, openBrowser, pollWithRetry, sleep } from "../lib/authorize.js";
 import { createAccountKeys, type NewAccountKeys } from "../lib/recovery-code.js";
-import type { VaultInfo } from "../lib/vault.js";
+import { assertServerSigns, type VaultInfo } from "../lib/vault.js";
 import { assertKnownGuest } from "../lib/known-guests.js";
 
 export type ClaimOpts = { apiUrl?: string };
@@ -37,6 +42,8 @@ type StartRes =
       pollSecret: string;
       userCode: string;
       expiresAt: string;
+      projectName?: string;
+      createdAt?: string;
     };
 
 type PollRes = {
@@ -78,20 +85,47 @@ async function finishClaim(owned: ApiClient, claim: ClaimFile): Promise<void> {
 
   let ownerPublicKey = vault.publicKey;
   let keys: NewAccountKeys["keys"] | undefined;
+  // The owner's private key signs the new shares (format 3).
+  let ownerKey: Uint8Array | null = null;
   try {
+    assertServerSigns(vault);
     if (ownerPublicKey) {
       // The context keys are sealed to this key. Check it is really the owner's.
-      await assertOwnerPublicKey(vault);
+      ownerKey = await ownerPrivateKey(vault);
     } else {
       const created = await askNewAccountKeys();
-      wipe(created.privateKey);
+      ownerKey = created.privateKey;
       ownerPublicKey = created.publicKey;
       keys = created.keys;
     }
+    const guestPublicKey = publicKeyFromPrivate(guestKey);
+    const guestSigner = signingPublicKey(guestKey);
+    // Prove this CLI holds the guest key, so a token and claim code alone cannot finish a claim.
+    const { keyProof } = await owned.request<{ keyProof: { challenge: Parameters<typeof openKeyProof>[0]; ticket: string } }>(
+      "POST",
+      "/api/cli/vault/claim/challenge",
+      { claimCode: claim.claimCode }
+    );
+    const proof = answerClaimChallenge(keyProof, guestKey);
     const shares = vault.claim.shares.map((s) => {
+      const keyVersion = s.keyVersion ?? 0;
+      // A guest share is signed by the guest key itself, or unsigned when an older CLI made it.
+      const v = judgeShare(
+        { contextId: s.contextId, keyVersion, recipientPublicKey: guestPublicKey, sealedKey: s.sealedKey },
+        s.signature,
+        [guestSigner]
+      );
+      if (v.verdict === "invalid" || v.verdict === "untrusted") throw new Error(FACTS.shareSignatureInvalid);
       const key = openSealedKey(s.sealedKey, guestKey, s.contextId);
       try {
-        return { contextId: s.contextId, sealedKey: sealContextKey(key, ownerPublicKey!, s.contextId) };
+        const sealedKey = sealContextKey(key, ownerPublicKey!, s.contextId);
+        const signature = signShare(ownerKey!, {
+          contextId: s.contextId,
+          keyVersion,
+          recipientPublicKey: ownerPublicKey!,
+          sealedKey,
+        });
+        return { contextId: s.contextId, sealedKey, signature };
       } finally {
         wipe(key);
       }
@@ -100,9 +134,11 @@ async function finishClaim(owned: ApiClient, claim: ClaimFile): Promise<void> {
       claimCode: claim.claimCode,
       ...(keys ? { keys } : {}),
       shares,
+      proof,
     });
   } finally {
     wipe(guestKey);
+    if (ownerKey) wipe(ownerKey);
   }
 
   clearClaimFile();
@@ -115,11 +151,43 @@ async function finishClaim(owned: ApiClient, claim: ClaimFile): Promise<void> {
   );
 }
 
+/** Open the server's challenge with the guest private key. */
+export function answerClaimChallenge(
+  keyProof: { challenge: Parameters<typeof openKeyProof>[0]; ticket: string },
+  guestKey: Uint8Array
+): { ticket: string; answer: string } {
+  const answer = openKeyProof(keyProof.challenge, guestKey);
+  try {
+    return { ticket: keyProof.ticket, answer: bytesToBase64(answer) };
+  } finally {
+    wipe(answer);
+  }
+}
+
+/** The claim page URL: only the session id, after #. The claim code never leaves this machine for a URL. */
+export function claimPageUrl(apiUrl: string, sessionId: string): string {
+  return `${apiUrl.replace(/\/$/, "")}/claim#session=${encodeURIComponent(sessionId)}`;
+}
+
+/**
+ * The guest token of this folder, for the claimed project. The server starts
+ * a claim only with it, so a claim code alone cannot.
+ */
+export function guestTokenFor(claim: Pick<ClaimFile, "projectId">): string | null {
+  const saved = readFolderToken();
+  return saved && saved.projectId === claim.projectId ? saved.token : null;
+}
+
 /**
  * The owner's Vault password opens their private key, and its public key must be
  * the one the server sent. Otherwise a changed server row would get the keys.
  */
 export async function assertOwnerPublicKey(vault: VaultInfo): Promise<void> {
+  wipe(await ownerPrivateKey(vault));
+}
+
+/** The owner's private key, checked against the public key the server sent. Caller wipes it. */
+export async function ownerPrivateKey(vault: VaultInfo): Promise<Uint8Array> {
   if (!vault.wrappedPrivateKey) throw new Error("This account has no Vault password yet. Run claim again.");
   for (let attempt = 1; ; attempt++) {
     const password = await promptHidden("Your Vault password (hidden), to check your key: ");
@@ -134,12 +202,11 @@ export async function assertOwnerPublicKey(vault: VaultInfo): Promise<void> {
       }
       throw new Error("Could not unlock. Check your Vault password, then run claim again.");
     }
-    try {
-      if (publicKeyFromPrivate(privateKey) !== vault.publicKey) throw new Error(FACTS.vaultKeyMismatch);
-      return;
-    } finally {
+    if (publicKeyFromPrivate(privateKey) !== vault.publicKey) {
       wipe(privateKey);
+      throw new Error(FACTS.vaultKeyMismatch);
     }
+    return privateKey;
   }
 }
 
@@ -214,9 +281,11 @@ export async function claimCommand(opts: ClaimOpts = {}): Promise<void> {
 
   const apiUrl = resolveApiUrl(opts.apiUrl);
   const client = new ApiClient(apiUrl);
-  const start = await client.request<StartRes>("POST", "/api/claim/start", {
-    claimCode: claim.claimCode,
-  });
+  const start = await new ApiClient(apiUrl, guestTokenFor(claim) ?? undefined).request<StartRes>(
+    "POST",
+    "/api/claim/start",
+    { claimCode: claim.claimCode }
+  );
   if (start.status === "invalid") {
     throw new Error("This claim code is not valid. Check .getmyenv/claim.json or the code shown at creation.");
   }
@@ -230,11 +299,11 @@ export async function claimCommand(opts: ClaimOpts = {}): Promise<void> {
   if (start.status !== "claimable") throw new Error("Unexpected claim status. Run claim again.");
   const session = start;
 
-  const base = apiUrl.replace(/\/$/, "");
-  // After #, so the claim code never reaches the server, proxy logs or browser history requests.
-  const claimUrl = `${base}/claim#code=${encodeURIComponent(claim.claimCode)}&session=${encodeURIComponent(session.sessionId)}`;
+  const claimUrl = claimPageUrl(apiUrl, session.sessionId);
   console.error("\nOpen this URL to claim the project:\n");
   console.error(`  ${claimUrl}\n`);
+  const made = session.createdAt ? `, made ${new Date(session.createdAt).toLocaleString()}` : "";
+  console.error(`The page must show ${pc.bold(session.projectName ?? claim.projectName)}${made}.`);
   console.error(`Enter this code on the page: ${pc.bold(session.userCode)}\n`);
   openBrowser(claimUrl);
   console.error(pc.dim("Opened in your browser. Waiting...\n"));

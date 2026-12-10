@@ -84,4 +84,51 @@ describe("wrangler login for push cloudflare", () => {
       expect((err as Error).message).not.toContain(TOKEN);
     }
   });
+
+  it("stops at the Worker's own package.json, even inside a git repo", () => {
+    const { worker } = project();
+    fs.writeFileSync(path.join(worker, "package.json"), "{}");
+    // The Wrangler at the repo root is above the Worker's package: not used.
+    expect(findWranglerEntry(worker)).toBeNull();
+  });
+
+  it("does not treat a .git in the home folder as a project root", () => {
+    const home = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "gme-whome-")));
+    const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+    process.env.HOME = home;
+    process.env.USERPROFILE = home;
+    try {
+      fs.mkdirSync(path.join(home, ".git"));
+      const bin = path.join(home, "node_modules", "wrangler", "bin");
+      fs.mkdirSync(bin, { recursive: true });
+      fs.writeFileSync(path.join(bin, "wrangler.js"), "");
+      const sub = path.join(home, "work", "api");
+      fs.mkdirSync(sub, { recursive: true });
+      expect(findWranglerEntry(sub)).toBeNull();
+    } finally {
+      for (const [k, v] of Object.entries(saved)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+      fs.rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("Wrangler never sees the CLI's own settings", async () => {
+    const { root, worker } = project();
+    const entry = path.join(root, "node_modules", "wrangler", "bin", "wrangler.js");
+    fs.writeFileSync(
+      entry,
+      "const own = Object.keys(process.env).filter((k) => k.toUpperCase().startsWith('GETMYENV_'));\n" +
+        "console.log(JSON.stringify({ type: 'oauth', token: own.length ? 'saw-' + own.join('-') : 'clean' }));\n"
+    );
+    const saved = process.env.GETMYENV_TOKEN;
+    process.env.GETMYENV_TOKEN = "gme_secret";
+    try {
+      await expect(wranglerLoginToken(worker)).resolves.toBe("clean");
+    } finally {
+      if (saved === undefined) delete process.env.GETMYENV_TOKEN;
+      else process.env.GETMYENV_TOKEN = saved;
+    }
+  });
 });

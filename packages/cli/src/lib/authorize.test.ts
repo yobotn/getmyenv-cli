@@ -7,7 +7,7 @@ vi.mock("./fs.js", async (orig) => ({
   ...(await orig<object>()),
   ensureGitignoreHasEnv: vi.fn(),
   promptHidden: vi.fn(async () => "pasted_token"),
-  readProjectMeta: vi.fn(() => ({ projectId: "p1", projectName: "Acme" })),
+  readProjectMeta: vi.fn(() => ({ projectId: "1", projectName: "Acme" })),
   writeProjectMeta,
 }));
 
@@ -27,6 +27,19 @@ function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 }
 
+function whoami(id: string, name: string) {
+  return {
+    project: { id, name },
+    vaultSet: false,
+    token: { kind: "folder", label: null, context: null, allowedCidrs: [], newMachinePolicy: null },
+    user: null,
+    isGuest: false,
+    guestExpiresAt: null,
+    contexts: [],
+    keys: [],
+  };
+}
+
 /** /api/cli-auth/start answers `start`; whoami says the token is for `projectId`. */
 function stubServer(start: () => Response | Promise<Response>, projectId: string) {
   vi.stubGlobal(
@@ -34,7 +47,7 @@ function stubServer(start: () => Response | Promise<Response>, projectId: string
     vi.fn(async (url: string) => {
       const p = new URL(url).pathname;
       if (p === "/api/cli-auth/start") return start();
-      if (p === "/api/cli/whoami") return json({ project: { id: projectId, name: projectId === "p1" ? "Acme" : "Other" } });
+      if (p === "/api/cli/whoami") return json(whoami(projectId, projectId === "1" ? "Acme" : "Other"));
       return json({ error: "not found" }, 404);
     })
   );
@@ -67,7 +80,7 @@ describe("browser sign-in fallback", () => {
   });
 
   it("rethrows a 426 instead of asking for a token", async () => {
-    stubServer(() => json({ error: "This CLI is too old. Update: npx getmyenv@latest" }, 426), "p1");
+    stubServer(() => json({ error: "This CLI is too old. Update: npx getmyenv@latest" }, 426), "1");
     await expect(authorizeFolder({ apiUrl: API })).rejects.toThrow("This CLI is too old");
     expect(writeFolderToken).not.toHaveBeenCalled();
   });
@@ -78,17 +91,17 @@ describe("browser sign-in fallback", () => {
   });
 
   it("falls back to paste on a 404", async () => {
-    stubServer(() => json({ error: "not found" }, 404), "p1");
+    stubServer(() => json({ error: "not found" }, 404), "1");
     const who = await authorizeFolder({ apiUrl: API });
-    expect(who.project.id).toBe("p1");
-    expect(writeFolderToken).toHaveBeenCalledWith({ token: "pasted_token", apiUrl: API, projectId: "p1" });
+    expect(who.project.id).toBe("1");
+    expect(writeFolderToken).toHaveBeenCalledWith({ token: "pasted_token", apiUrl: API, projectId: "1" });
   });
 });
 
 describe("a folder that belongs to another project", () => {
   it("saves nothing when the sign-in picked a different project", async () => {
-    stubServer(() => json({ error: "not found" }, 404), "p2");
-    await expect(authorizeFolder({ apiUrl: API, expected: { id: "p1", name: "Acme" } })).rejects.toThrow(
+    stubServer(() => json({ error: "not found" }, 404), "2");
+    await expect(authorizeFolder({ apiUrl: API, expected: { id: "1", name: "Acme" } })).rejects.toThrow(
       otherProjectMessage("Acme", "Other")
     );
     expect(writeFolderToken).not.toHaveBeenCalled();
@@ -96,8 +109,8 @@ describe("a folder that belongs to another project", () => {
   });
 
   it("links as before when the project matches", async () => {
-    stubServer(() => json({ error: "not found" }, 404), "p1");
-    await authorizeFolder({ apiUrl: API, expected: { id: "p1", name: "Acme" } });
+    stubServer(() => json({ error: "not found" }, 404), "1");
+    await authorizeFolder({ apiUrl: API, expected: { id: "1", name: "Acme" } });
     expect(writeProjectMeta).toHaveBeenCalled();
   });
 

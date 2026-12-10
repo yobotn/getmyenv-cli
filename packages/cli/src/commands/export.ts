@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import { refuseUnderAgentGrant } from "./grant.js";
 import { pc as pcOut, pcErr } from "../lib/colors.js";
-import { EXPORT_WARNING, formatDotenvValue, plural } from "@getmyenv/shared";
+import { dotenvValueIsExact, EXPORT_WARNING, formatDotenvValue, plural } from "@getmyenv/shared";
 import {
   assertFileTarget,
   ensureGitignoreHas,
@@ -51,6 +51,14 @@ export async function exportCommand(opts: ExportOpts): Promise<void> {
     ...Object.entries(remote).map(([k, v]) => `${k}=${formatDotenvValue(v)}`),
     ...data.missing.map((m) => `# ${m.name} has no value in ${ctx.slug}`),
   ];
+  const escaped = Object.entries(remote).filter(([, v]) => !dotenvValueIsExact(v)).map(([k]) => k);
+  if (escaped.length > 0) {
+    log(
+      pc.dim(
+        `${escaped.join(", ")}: written with backslash escapes, so a shell that sources the file runs nothing. bash and python-dotenv read ${escaped.length === 1 ? "it" : "them"} back exactly; Node dotenv keeps the backslashes.`
+      )
+    );
+  }
 
   if (opts.stdout) {
     process.stdout.write(lines.join("\n") + "\n");

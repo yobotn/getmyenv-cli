@@ -104,6 +104,10 @@ export function inFolder<T>(cwd: unknown, work: () => Promise<T>): Promise<T> {
     const before = process.cwd();
     if (typeof cwd === "string" && cwd.trim()) {
       const dir = path.resolve(before, cwd.trim());
+      // A network share (\\host\share, //host/share) is a folder other machines control.
+      if (/^[\\/]{2}/.test(cwd.trim()) || /^[\\/]{2}/.test(dir)) {
+        throw new Error(`${cwd.trim()} is a network folder. Pass cwd as a project folder on this machine.`);
+      }
       let isDir = false;
       try {
         isDir = fs.statSync(dir).isDirectory();
@@ -536,11 +540,22 @@ async function requestValuesTool(args: Record<string, unknown>, opts: McpToolOpt
   }
 
   const askPassword = await needsVaultPassword(link, ctx);
+  // The page saves only into the project and server this request was made for.
+  const boundProject = link.who.project.id;
+  const boundApi = link.apiUrl;
+  const boundToken = link.token;
   const submit = (values: Record<string, string>, password: string): Promise<SubmitOutcome> =>
     inFolder(cwd, async () => {
       try {
         return await withPagePassword(password, async () => {
           const fresh = await linked(opts);
+          if (fresh.who.project.id !== boundProject || fresh.apiUrl !== boundApi || fresh.token !== boundToken) {
+            return {
+              ok: false as const,
+              kind: "error" as const,
+              message: "Nothing was saved. This folder now has another token, project or server than when your agent asked. Ask it to call request_values again.",
+            };
+          }
           const target = resolveContext(fresh.who, fresh.meta, ctx.slug);
           assertWritable(fresh, target);
           const res = await uploadValues({ linked: fresh, context: target, pairs: values });
@@ -572,6 +587,8 @@ async function requestValuesTool(args: Record<string, unknown>, opts: McpToolOpt
     if (openPage === page) openPage = null;
   });
   const opened = await (opts.openUrl ?? tryOpenBrowser)(page.url);
+  // Without a browser nobody uses the page, and its link is never handed to the agent.
+  if (!opened) page.close();
   const until = clock(page.expiresAt);
   const what = `${plural(names.length, "value")} in ${ctx.slug}: ${names.join(", ")}`;
   const lines = opened
@@ -584,9 +601,8 @@ async function requestValuesTool(args: Record<string, unknown>, opts: McpToolOpt
         "If no page appeared, they can run npx getmyenv set --missing in their own terminal instead.",
       ]
     : [
-        `No browser could open. Give the human this link for ${what}:`,
-        `  ${page.url}`,
-        `It works once, until ${until}, and only in a browser on this machine. Anyone who opens it can set these names, so share it only with the human.`,
+        `No browser could open for ${what}.`,
+        `Ask the human to run this in their own terminal, where the values are typed hidden: npx getmyenv set --missing -c ${ctx.slug}`,
         "When they say they are done, call explain_run to check.",
       ];
   return toolText(lines.join("\n"), {
@@ -595,7 +611,6 @@ async function requestValuesTool(args: Record<string, unknown>, opts: McpToolOpt
     opened,
     expiresAt: new Date(page.expiresAt).toISOString(),
     asksVaultPassword: askPassword,
-    ...(opened ? {} : { url: page.url }),
   });
 }
 

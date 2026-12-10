@@ -1,7 +1,10 @@
 import { z } from "zod";
 import { MAX_VALUES_PER_REQUEST } from "./facts.js";
 import { BUNDLED_KNOWN_KEYS, type KnownKeyIndex } from "./known-keys.js";
-import { variableNameSchema } from "./schemas.js";
+import { CONTROL_CHARS_EXCEPT_LINES_RE, CONTROL_CHARS_RE, NO_CONTROL_CHARS_HELP, variableNameSchema } from "./schemas.js";
+
+const noControl = (s: string) => !CONTROL_CHARS_RE.test(s);
+const noControlExceptLines = (s: string) => !CONTROL_CHARS_EXCEPT_LINES_RE.test(s);
 
 /**
  * Env templates: a shareable list of the variables an app needs.
@@ -19,16 +22,16 @@ const httpsUrl = z
 
 export const templateKeySchema = z.object({
   name: variableNameSchema,
-  description: z.string().trim().max(300).optional(),
+  description: z.string().trim().max(300).refine(noControlExceptLines, NO_CONTROL_CHARS_HELP).optional(),
   link: httpsUrl.optional(),
   optional: z.boolean().optional(),
 });
 export type TemplateKey = z.infer<typeof templateKeySchema>;
 
 export const templateInputSchema = z.object({
-  name: z.string().trim().min(1).max(80),
-  description: z.string().trim().max(1000).optional(),
-  startCommand: z.string().trim().max(200).optional(),
+  name: z.string().trim().min(1).max(80).refine(noControl, NO_CONTROL_CHARS_HELP),
+  description: z.string().trim().max(1000).refine(noControlExceptLines, NO_CONTROL_CHARS_HELP).optional(),
+  startCommand: z.string().trim().max(200).refine(noControl, NO_CONTROL_CHARS_HELP).optional(),
   keys: z
     .array(templateKeySchema)
     .min(1)

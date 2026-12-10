@@ -12,7 +12,9 @@ describe("pickApiUrl", () => {
       pickApiUrl({ override: "https://a.test", env: "https://b.test", tokenFile: "https://c.test" })
     ).toBe("https://a.test");
     expect(pickApiUrl({ env: "https://b.test/", tokenFile: "https://c.test" })).toBe("https://b.test");
-    expect(pickApiUrl({ tokenFile: "https://c.test" })).toBe("https://c.test");
+    expect(pickApiUrl({ tokenFile: "http://localhost:3000" })).toBe("http://localhost:3000");
+    // Another server named only by token.json needs a yes on this machine first.
+    expect(() => pickApiUrl({ tokenFile: "https://c.test" })).toThrow(/has not confirmed/);
   });
 
   it("allows http only for localhost", () => {
@@ -34,8 +36,11 @@ describe("pushApiBase", () => {
     expect(pushApiBase("https://api.vercel.com", "http://127.0.0.1:4010/")).toBe("http://127.0.0.1:4010");
   });
 
-  it("refuses http outside localhost", () => {
+  it("refuses anything but this machine, https too: it is for tests", () => {
     expect(() => pushApiBase("https://api.vercel.com", "http://evil.test")).toThrow(/Refusing GETMYENV_PUSH_API_URL/);
+    expect(() => pushApiBase("https://api.vercel.com", "https://evil.test")).toThrow(/Refusing GETMYENV_PUSH_API_URL/);
+    expect(() => pushApiBase("https://api.vercel.com", "https://127.0.0.1.evil.test")).toThrow(/Refusing GETMYENV_PUSH_API_URL/);
+    expect(pushApiBase("https://api.vercel.com", "https://localhost:4010")).toBe("https://localhost:4010");
   });
 });
 
@@ -44,7 +49,7 @@ describe("browserCommand", () => {
 
   it("passes the URL as one argument, no shell", () => {
     expect(browserCommand(url, "win32")).toEqual({
-      cmd: "rundll32.exe",
+      cmd: "C:\\Windows\\System32\\rundll32.exe",
       args: ["url.dll,FileProtocolHandler", url],
     });
     expect(browserCommand(url, "darwin")).toEqual({ cmd: "open", args: [url] });

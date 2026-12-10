@@ -31,7 +31,7 @@ import { setCommand, unsetCommand } from "./commands/set.js";
 import { startCommand } from "./commands/start.js";
 import { statusCommand } from "./commands/status.js";
 import { unlinkCommand } from "./commands/unlink.js";
-import { CLI_VERSION } from "./lib/api.js";
+import { CLI_VERSION, confirmFolderServer } from "./lib/api.js";
 
 /**
  * Split `run` operands around `--`.
@@ -142,11 +142,13 @@ export function buildProgram(argv: string[]): Command {
     .action((opts) => startCommand(opts));
 
   // The root owns --api-url wherever it appears, so hand it to the command that runs.
-  program.hook("preAction", (_root, actionCommand) => {
+  program.hook("preAction", async (_root, actionCommand) => {
     const apiUrl = program.opts().apiUrl as string | undefined;
     if (apiUrl && actionCommand !== program && !actionCommand.opts().apiUrl) {
       actionCommand.setOptionValue("apiUrl", apiUrl);
     }
+    // unlink removes a token.json the user does not trust, so it never asks.
+    if (actionCommand.name() !== "unlink") await confirmFolderServer(actionCommand.opts().apiUrl as string | undefined);
   });
 
   define(program, "start").action((opts) => startCommand(opts));

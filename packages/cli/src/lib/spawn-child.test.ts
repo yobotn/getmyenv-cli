@@ -94,7 +94,7 @@ describe("spawnChild", () => {
 describe("dotenvLines", () => {
   it("writes plain values as is and quotes the rest", () => {
     expect(dotenvLines({ A: "abc_123-x.y/z:1", B: 'has "quotes" and spaces', C: "two\nlines", D: "#hash" })).toBe(
-      'A=abc_123-x.y/z:1\nB="has \\"quotes\\" and spaces"\nC="two\\nlines"\nD="#hash"\n'
+      "A=abc_123-x.y/z:1\nB='has \"quotes\" and spaces'\nC='two\nlines'\nD='#hash'\n"
     );
     expect(dotenvLines({})).toBe("");
   });

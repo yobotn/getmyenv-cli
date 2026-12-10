@@ -2,10 +2,14 @@
  * CLI API client. Never prints plaintext values.
  */
 
+import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import type { NewMachinePolicy } from "@getmyenv/shared";
 import { readFolderToken, readFolderTokenLenient } from "./credentials.js";
-import { pickApiUrl } from "./api-url.js";
+import { needsServerConfirm, normalizeApiBase, pickApiUrl } from "./api-url.js";
+import { getProjectRoot, promptConfirm } from "./fs.js";
+import { isTrustedServer, rememberServer } from "./trusted-servers.js";
+import { plainDeep, plainText } from "./terminal-text.js";
 
 /** From package.json, which ships with the package: src/lib and dist/lib are both two levels down. */
 export const CLI_VERSION: string = (
@@ -127,9 +131,9 @@ export class ApiError extends Error {
 
 /** The lines the CLI prints for a failed command: the message, then the server's hint. */
 export function cliErrorLines(err: unknown): string[] {
-  const message = err instanceof Error ? err.message : "Unexpected error";
+  const message = plainText(err instanceof Error ? err.message : "Unexpected error");
   const lines = [message];
-  const hint = err instanceof ApiError ? err.hint?.trim() : undefined;
+  const hint = err instanceof ApiError && err.hint ? plainText(err.hint).trim() : undefined;
   if (hint && !message.includes(hint)) lines.push(hint);
   return lines;
 }
@@ -145,7 +149,37 @@ export function resolveApiUrl(cliOverride?: string): string {
     override: cliOverride,
     env: process.env.GETMYENV_API_URL,
     tokenFile: envToken ? undefined : readFolderTokenLenient()?.apiUrl,
+    tokenRoot: getProjectRoot(),
   });
+}
+
+/**
+ * The server this folder's token.json names, when it is not getmyenv.com or
+ * this machine and this machine has not confirmed it yet. Null otherwise.
+ */
+export function unconfirmedFolderServer(cliOverride?: string): string | null {
+  if (cliOverride?.trim() || process.env.GETMYENV_API_URL?.trim() || process.env.GETMYENV_TOKEN?.trim()) return null;
+  const raw = readFolderTokenLenient()?.apiUrl;
+  if (!raw || !needsServerConfirm(raw)) return null;
+  const base = normalizeApiBase(raw);
+  return isTrustedServer(getProjectRoot(), base) ? null : base;
+}
+
+/**
+ * Before a command runs: a token.json that sends everything to another
+ * server is confirmed once in a terminal, and remembered for this folder.
+ * Without a terminal nothing is asked, and `resolveApiUrl` refuses it, so an
+ * agent can never be sent to another server by a file in the folder.
+ */
+export async function confirmFolderServer(cliOverride?: string): Promise<void> {
+  const base = unconfirmedFolderServer(cliOverride);
+  if (!base || !process.stdin.isTTY) return;
+  console.error(
+    `This folder's .getmyenv/token.json sends everything to ${base}, not getmyenv.com. Values, and the keys that open them, would go there.`
+  );
+  const ok = await promptConfirm(`Did you set up ${base} for this folder yourself?`, { defaultYes: false });
+  if (!ok) throw new Error("Not used. To remove it: npx getmyenv unlink --local");
+  rememberServer(getProjectRoot(), base);
 }
 
 export class ApiClient {
@@ -153,6 +187,16 @@ export class ApiClient {
     private baseUrl: string,
     private token?: string
   ) {}
+
+  /** The server this client talks to. */
+  get apiBase(): string {
+    return this.baseUrl;
+  }
+
+  /** SHA-256 hex of the bearer token, for machine proofs. Empty without a token. */
+  bearerHash(): string {
+    return this.token ? createHash("sha256").update(this.token).digest("hex") : "";
+  }
 
   private headers(extra?: Record<string, string>): Record<string, string> {
     const h: Record<string, string> = {
@@ -223,7 +267,9 @@ export class ApiClient {
           }
           if (res.status === 204) return undefined as T;
           try {
-            return (await res.json()) as T;
+            // Names, labels and notes from the server are printed by many commands. Responses
+            // hold ciphertext and names, never plaintext values, so nothing here needs them.
+            return plainDeep(await res.json()) as T;
           } catch (err) {
             throw networkError(
               err,
