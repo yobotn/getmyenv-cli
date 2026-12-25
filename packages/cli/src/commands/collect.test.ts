@@ -261,7 +261,8 @@ describe("collect pull", () => {
     it("shows the names and when they were sent, and stores nothing unless the person says yes", async () => {
       const link = await makeLink(["API_KEY"]);
       const sent = browserPayload(link, ID, { API_KEY: SECRET });
-      const submittedAt = "2026-12-10T09:30:00.000Z";
+      // Recent: values wait only COLLECT_PULL_DAYS for pull.
+      const submittedAt = new Date(Date.now() - 60 * 60_000).toISOString();
       request.mockImplementation(async (_m: string, url: string) =>
         url === "/api/cli/collect" ? { requests: [row({ submittedAt })] } : url.endsWith("/pull") ? sent : { ok: true }
       );

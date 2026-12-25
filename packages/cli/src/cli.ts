@@ -28,6 +28,7 @@ import { mcpCommand } from "./commands/mcp.js";
 import { restoreCommand } from "./commands/restore.js";
 import { runCommand } from "./commands/run.js";
 import { setCommand, unsetCommand } from "./commands/set.js";
+import { skillInstallCommand } from "./commands/skill.js";
 import { startCommand } from "./commands/start.js";
 import { statusCommand } from "./commands/status.js";
 import { unlinkCommand } from "./commands/unlink.js";
@@ -147,8 +148,8 @@ export function buildProgram(argv: string[]): Command {
     if (apiUrl && actionCommand !== program && !actionCommand.opts().apiUrl) {
       actionCommand.setOptionValue("apiUrl", apiUrl);
     }
-    // unlink removes a token.json the user does not trust, so it never asks.
-    if (actionCommand.name() !== "unlink") await confirmFolderServer(actionCommand.opts().apiUrl as string | undefined);
+    // unlink removes a token.json the user does not trust, so it never asks. skill never calls a server.
+    if (actionCommand.name() !== "unlink" && actionCommand.parent?.name() !== "skill") await confirmFolderServer(actionCommand.opts().apiUrl as string | undefined);
   });
 
   define(program, "start").action((opts) => startCommand(opts));
@@ -208,6 +209,8 @@ export function buildProgram(argv: string[]): Command {
   define(program, "lock").action((opts) => lockCommand(opts));
   define(program, "unlink").action((opts) => unlinkCommand(opts));
   define(program, "mcp").action((opts) => mcpCommand(opts));
+  const skill = define(program, "skill", false);
+  define(skill, "skill install", false).action((opts) => skillInstallCommand(opts));
   return program;
 }
 

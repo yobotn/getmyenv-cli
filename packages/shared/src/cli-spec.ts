@@ -488,6 +488,24 @@ export const CLI_COMMANDS: CliCommand[] = [
     ],
   },
   {
+    name: "skill",
+    description: "The getmyenv agent skill: teaches coding agents to get secret values without the chat",
+    args: [],
+    options: [],
+  },
+  {
+    name: "skill install",
+    description:
+      "Write the agent skill to .claude/skills/getmyenv/SKILL.md, or update it to this CLI's revision (same as skill). Every command also updates a saved copy that is older",
+    args: [],
+    options: [
+      { flags: "--global", description: "Use the skill folder in your home folder, for every project" },
+      { flags: "--print", description: "Print the skill instead of writing it, for agents that read AGENTS.md" },
+    ],
+    isDefault: true,
+    examples: ["npx getmyenv skill install", "npx getmyenv skill install --global", "npx getmyenv skill --print > getmyenv-skill.md"],
+  },
+  {
     name: "help",
     description: "Show help for a command (same as <command> --help)",
     args: [{ name: "[command]" }],
@@ -506,6 +524,7 @@ export const CLI_ENV_VARS: CliEnvVar[] = [
   { name: "GETMYENV_API_URL", description: "API base URL (https, or http://localhost)" },
   { name: "GETMYENV_CONFIG_DIR", description: "Machine identity and cache dir (default ~/.config/getmyenv)" },
   { name: "GETMYENV_SKIP_UPDATE", description: "Set to 1 to skip the update notice" },
+  { name: "GETMYENV_SKIP_SKILL_UPDATE", description: "Set to 1 to leave a saved agent skill as it is" },
   { name: "GETMYENV_KEYCHAIN", description: "Set to 0 to always ask for the Vault password" },
   { name: "GETMYENV_MACHINE_LABEL", description: "Name shown for this machine in access requests" },
   {

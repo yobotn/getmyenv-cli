@@ -62,7 +62,7 @@ my-app/
 ```
 
 <!-- cli:help -->
-Output of `npx getmyenv --help` (1.7.1):
+Output of `npx getmyenv --help` (1.8.0):
 
 ```text
 Usage: getmyenv [options] [command]
@@ -118,16 +118,19 @@ Commands:
                               .getmyenv files
   mcp [options]               Start a local MCP server on stdio for AI agents.
                               Names and status only, never values
+  skill                       The getmyenv agent skill: teaches coding agents to
+                              get secret values without the chat
   help [command]              Show help for a command (same as <command> --help)
 
 Environment:
-  GETMYENV_TOKEN          Token for CI and servers (instead of .getmyenv/token.json). A server token holds its context key. The API URL then comes from GETMYENV_API_URL, never token.json.
-  GETMYENV_API_URL        API base URL (https, or http://localhost)
-  GETMYENV_CONFIG_DIR     Machine identity and cache dir (default ~/.config/getmyenv)
-  GETMYENV_SKIP_UPDATE    Set to 1 to skip the update notice
-  GETMYENV_KEYCHAIN       Set to 0 to always ask for the Vault password
-  GETMYENV_MACHINE_LABEL  Name shown for this machine in access requests
-  GETMYENV_PUSH_API_URL   Vercel, Netlify or Cloudflare API base URL, for tests (localhost or 127.0.0.1 only)
+  GETMYENV_TOKEN              Token for CI and servers (instead of .getmyenv/token.json). A server token holds its context key. The API URL then comes from GETMYENV_API_URL, never token.json.
+  GETMYENV_API_URL            API base URL (https, or http://localhost)
+  GETMYENV_CONFIG_DIR         Machine identity and cache dir (default ~/.config/getmyenv)
+  GETMYENV_SKIP_UPDATE        Set to 1 to skip the update notice
+  GETMYENV_SKIP_SKILL_UPDATE  Set to 1 to leave a saved agent skill as it is
+  GETMYENV_KEYCHAIN           Set to 0 to always ask for the Vault password
+  GETMYENV_MACHINE_LABEL      Name shown for this machine in access requests
+  GETMYENV_PUSH_API_URL       Vercel, Netlify or Cloudflare API base URL, for tests (localhost or 127.0.0.1 only)
 ```
 <!-- /cli:help -->
 

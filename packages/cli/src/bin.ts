@@ -3,12 +3,15 @@ import { formatCliError } from "@getmyenv/shared";
 import { runCli } from "./cli.js";
 import { ApiError, cliErrorLines } from "./lib/api.js";
 import { maybeSuggestUpdate } from "./lib/update-check.js";
+import { refreshSavedSkills } from "./commands/skill.js";
 
 /** After a timeout, how long the event loop may take to drain before we force the exit. */
 const EXIT_GRACE_MS = 1_000;
 
 async function main(): Promise<void> {
   await maybeSuggestUpdate();
+  // `skill install` reports on the file itself.
+  if (process.argv[2] !== "skill") refreshSavedSkills();
   await runCli(process.argv);
 }
 
